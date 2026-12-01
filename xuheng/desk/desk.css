@@ -56,6 +56,10 @@
 .pf-tabs a{display:inline-flex;align-items:center;padding:10px 14px;text-decoration:none;color:var(--muted);border-bottom:3px solid transparent;font-weight:550}
 .pf-tabs a[aria-current]{color:var(--green);border-color:var(--green)}
 .pf-tabs a:hover{background:#f1f5ef}.pf-tabs a:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
+.factor-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.factor-tabs a{padding:7px 12px;border:1px solid var(--line);border-radius:6px;color:var(--muted);text-decoration:none;font-size:13px}
+.factor-tabs a[aria-current]{background:#e2eee5;border-color:#b8cfbf;color:var(--green);font-weight:600}
+.factor-tabs a:hover{background:#edf3ec}.factor-tabs a:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .pf-group-title{margin:20px 0 8px;font-size:16px}.pf-candidate{border:1px solid var(--line);border-radius:6px;padding:12px;margin-bottom:8px}
 .pf-row-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:14px}.pf-row-head button{font-size:12px;padding:3px 9px}
 .pf-objective{margin-top:16px}.pf-actions{gap:8px}.pf-actions button:disabled{opacity:.5}#ps-decision>h2{font-size:17px;margin:0}

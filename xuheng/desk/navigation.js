@@ -7,16 +7,19 @@ try {
 } catch { /* A third-party embedding page owns its own history. */ }
 export const ownsAddress=Boolean(addressWindow);
 
+export const canonicalRoute=route=>["backtest","strategies"].includes(route)?"portfolio":route;
+
 function fromAddress(url) {
   let page=url.searchParams.get("page") || "overview";
   if(page==="strategies")page="backtest";
   const detail=url.searchParams.get("tab") || (
     ["stocks","indices"].includes(page)?url.searchParams.get("symbol"):null);
   const route=detail?page+"/"+detail:page;
-  return allowed.test(route)?route:"overview";
+  return allowed.test(route)?canonicalRoute(route):"overview";
 }
 
 function publicURL(route) {
+  route=canonicalRoute(route);
   let url;
   if(addressWindow) url=new URL(addressWindow.location.href);
   else {
@@ -39,6 +42,7 @@ function setLocal(route, notify) {
 }
 
 export function navigate(route, replace=false, notify=true) {
+  route=canonicalRoute(route);
   if(!allowed.test(route))return;
   if(addressWindow){
     const next=publicURL(route);
@@ -50,7 +54,7 @@ export function navigate(route, replace=false, notify=true) {
 }
 
 function link(anchor) {
-  const route=anchor.getAttribute("href")?.slice(1);
+  const route=canonicalRoute(anchor.getAttribute("href")?.slice(1));
   if(!route || !allowed.test(route))return;
   anchor.dataset.deskRoute=route;
   anchor.href=publicURL(route).href;
@@ -58,7 +62,7 @@ function link(anchor) {
 
 export function startNavigation(initial) {
   const first=addressWindow?fromAddress(new URL(addressWindow.location.href)):initial;
-  setLocal(first||"overview",false);
+  navigate(first||"overview",true,false);
   document.querySelectorAll('a[href^="#"]').forEach(link);
   new MutationObserver(records=>{
     for(const record of records)for(const el of record.addedNodes){

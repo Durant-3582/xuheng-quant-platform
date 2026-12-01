@@ -3,8 +3,9 @@ import {breadthLink,breadthPage} from "./breadth.js";
 import {navigate} from "./navigation.js";
 import {livePanel} from "./live.js";
 import {esc,fmt,pct,signed,date,title,box,metric,note,empty,table,pager,focusTable,select,line,draw,api,DataDateError,requireDay,offerRefresh,series,adjusted,compare} from "./lab.js";
-import {portfolioStudy,remember} from "./portfolio.js";
-import {backtest} from "./backtest.js";
+import {portfolioStudy} from "./portfolio.js";
+import {strategyHeader} from "./strategy-nav.js";
+import {sendSingleRule} from "./multifactor.js";
 import {rangeControl,bindRange} from "./ranges.js";
 import {searchField as nameInput,bindSearch} from "./search.js";
 import {rollingBeta} from "./beta.js";
@@ -15,7 +16,7 @@ import {stockLayout,stockResearch} from "./stock-view.js";
 import {newsPage} from "./news.js";
 import {factorTabs, setSingleTest, financialReports, financeLink, financialScreen, showReportsOnArrival, multiPage, testPage, rotationPage} from "./studies.js";
 const $=id=>document.getElementById(id),P=$("panel");
-const sections=[["overview","市场总览","M3 12h4l3-6 4 12 3-7h4"],["news","新闻情绪","M4 4h16v16H4z M7 8h10 M7 12h4 M13 12h4 M7 16h10"],["indices","指数中心","M3 18h18M4 14l5-5 4 2 7-7"],["stocks","个股研究","M4 17h16M8 4v9m8-6v8M6 7h4m4 3h4"],["factors","因子选股","M3 5h18M6 11h12M9 17h6"],["backtest","策略回测","M4 18V5m0 13h17M7 14l4-5 4 2 5-7"],["portfolio","组合表现","M11 3a9 9 0 1 0 10 10H11Zm3 0v7h7a8 8 0 0 0-7-7z"]];
+const sections=[["overview","市场总览","M3 12h4l3-6 4 12 3-7h4"],["news","新闻情绪","M4 4h16v16H4z M7 8h10 M7 12h4 M13 12h4 M7 16h10"],["indices","指数中心","M3 18h18M4 14l5-5 4 2 7-7"],["stocks","个股研究","M4 17h16M8 4v9m8-6v8M6 7h4m4 3h4"],["portfolio","策略研究","M11 3a9 9 0 1 0 10 10H11Zm3 0v7h7a8 8 0 0 0-7-7z"]];
 sections.push(["assistant","研究问答","M3 4h18v12H9l-6 5V4z M7 8h10 M7 12h7"]);
 const benchmarks=Object.keys(totalReturnCodes);
 const venues={SSE:"沪市",SZSE:"深市",BSE:"北交所",CSI:"中证",CNI:"国证",SW:"申万",CI:"中信",CICC:"中信",OTH:"其他"};
@@ -66,7 +67,7 @@ async function changeRules(mutate,message){
  if(navigator.locks){let entered=false;try{await navigator.locks.request(ruleKey,()=>{entered=true;write();});}catch(e){if(entered)throw e;write();}}
  else write();
 }
-let bt={factor:"mom",count:30,fee:10,exchange:"",from:"",to:"",benchmark:bench},detailSymbol="";
+let detailSymbol="";
 function allStocks(){return items.filter(r=>r[2]==="stock");}
 function blank(reason,ready){P.innerHTML=notice(reason)+'<button class="quiet" id="retry-screen">重试</button>';$("retry-screen").onclick=()=>boot(ready);}
 function wireInput(id,kind,done){
@@ -111,32 +112,31 @@ async function loadFactors(ticket){
 }
 function studyEnv(ticket){return {panel:P,day:app.day,current:()=>ticket===version,symbol:symbolLink,chart,legend};}
 function route(){
- if(!app)return;killGraphs.forEach(f=>f());killGraphs.clear();const [tab,c=""]=location.hash.slice(1).split("/");pageName=sections.some(s=>s[0]===tab)?tab:"overview";
+ if(!app)return;killGraphs.forEach(f=>f());killGraphs.clear();const [tab,c=""]=location.hash.slice(1).split("/");pageName=sections.some(s=>s[0]===tab)||tab==="factors"?tab:"overview";
  try{routeCode=decodeURIComponent(c);}catch{routeCode="无效代码";}
  if((pageName==="stocks"&&routeCode!=="screen")||pageName==="indices"){
    routeCode=routeCode.trim().toUpperCase();routeCode=aliases[routeCode]||routeCode;
  }
- const ticket=++version;document.querySelectorAll("#navigation a").forEach(a=>{a.classList.toggle("active",a.dataset.id===pageName);if(a.dataset.id===pageName)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
+ const ticket=++version,section=pageName==="factors"?"portfolio":pageName;document.querySelectorAll("#navigation a").forEach(a=>{a.classList.toggle("active",a.dataset.id===section);if(a.dataset.id===section)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
  const study=({"overview/breadth":breadthPage,"overview/rotation":rotationPage,"stocks/screen":financialScreen,"factors/multi":multiPage,"factors/test":testPage})[pageName+"/"+routeCode];
  if(study){study(studyEnv(ticket));return;}
  if(pageName==="assistant"){assistantPage(studyEnv(ticket));return;}
  if(pageName==="news")killGraphs.set("news",newsPage({panel:P,wireInput,name,isCurrent:()=>ticket===version}));
  if(pageName==="overview")overview(ticket);if(pageName==="stocks"||pageName==="indices")security(ticket);if(pageName==="factors"){
   const render=()=>{if(ticket===version)factors();};
-  if(app.factors)render();else{P.innerHTML=title("因子选股","正在读取历史研究样本…");loadFactors(ticket).then(render).catch(e=>{if(ticket===version)blank(e);});}
+  if(app.factors)render();else{P.innerHTML=strategyHeader("factors")+note("正在读取历史研究样本…");loadFactors(ticket).then(render).catch(e=>{if(ticket===version)blank(e);});}
  }
- if(pageName==="backtest")backtest({panel:P,day:app.day,remember,settings:bt,benchmarks:benchOpts(),refresh:()=>boot(),isCurrent:()=>ticket===version,chart,legend});
  if(pageName==="portfolio"){
   const openManual=routeCode==="manual";
   if(openManual)navigate("portfolio",true,false);
-  P.innerHTML=title("组合表现","查看组合在指定区间的收益、回撤与持仓，或比较参数并检验样本外表现。")+'<div id="portfolio-content"></div>';
+  P.innerHTML=strategyHeader(routeCode==="research"?"portfolio/research":"portfolio")+'<div id="portfolio-content"></div>';
   portfolioStudy({panel:$("portfolio-content"),day:app.day,name,chart,legend,openManual,research:routeCode==="research",isCurrent:()=>ticket===version,
     stockExists:c=>byCode.get(c)?.[2]==="stock",refresh:()=>boot(),sector:c=>byCode.get(c)?.[4]||"未分类",wireInput});
  }
 }
 async function boot(ready){
  $("method").disabled=true;
- try{app=await api("/api/workspace");items=app.rows;aliases=app.aliases||{};aliasRows=Object.entries(aliases);byCode=new Map(items.map(r=>[r[0],r]));$("stamp").textContent=date(app.day)+" · 盘后";$("documentation").innerHTML="<p>股票、财报及市场指数来自 Tushare Pro。行业轮动使用申万宏源研究所发布的 31 个一级行业价格指数。日线查询从 2000 年起，按证券的存续期与实际返回日期展示。股票单位为元，指数单位为点。成交额采用接口的千元口径。</p><p>股票价格表显示不复权价格，动量及波动率使用收盘价与当日除权参考前收盘的比值。无收盘、无当日报价和无接口权限分别标示。对跨市场、债券等已识别系列做排除，未核实成分范围的指数单列。</p><p>市场涨跌按有报价的股票计算。当日行业涨跌采用股票目录当前分类。行业轮动使用申万 2021 版一级行业分类。历史选股按信号日实际有行情的证券构建。策略回测和组合表现按开盘成交限制、成交额和所选费率记账；指数用于策略比较或 Beta 估计时，从发布日期起使用。</p>";
+ try{app=await api("/api/workspace");items=app.rows;aliases=app.aliases||{};aliasRows=Object.entries(aliases);byCode=new Map(items.map(r=>[r[0],r]));$("stamp").textContent=date(app.day)+" · 盘后";$("documentation").innerHTML="<p>股票、财报及市场指数来自 Tushare Pro。行业轮动使用申万宏源研究所发布的 31 个一级行业价格指数。日线查询从 2000 年起，按证券的存续期与实际返回日期展示。股票单位为元，指数单位为点。成交额采用接口的千元口径。</p><p>股票价格表显示不复权价格，动量及波动率使用收盘价与当日除权参考前收盘的比值。无收盘、无当日报价和无接口权限分别标示。对跨市场、债券等已识别系列做排除，未核实成分范围的指数单列。</p><p>市场涨跌按有报价的股票计算。当日行业涨跌采用股票目录当前分类。行业轮动使用申万 2021 版一级行业分类。历史选股按信号日实际有行情的证券构建。组合回测按开盘成交限制、成交额和所选费率记账；指数用于策略比较或 Beta 估计时，从发布日期起使用。</p>";
  if(app.sample)$("stamp").textContent+=" · 验收样本";
  route();$("method").disabled=false;ready?.();}catch(e){blank(e,ready);}
 }
@@ -303,7 +303,7 @@ function factors(){
  const facs=[["mom","60 日动量"],["vol","20 日低波动"],["pe","低市盈率"],["pb","低市净率"],["turn","换手率"]];
  const factorHeading={mom:"60 日动量",vol:"年化波动率",pe:"市盈率（倍）",pb:"市净率（倍）",turn:"换手率"}[factorKey];
  const size=20;factorPage=Math.min(factorPage,Math.max(0,Math.ceil(rows.length/size)-1));
- P.innerHTML=title("因子选股","在当期有报价的 A 股中，按明确的规则筛选和排序。")+factorTabs("factors")+box("筛选条件",'<div class="controls">'+opt("factor","排序因子",facs,factorKey)+opt("venue","市场",[["","全 A 股"],["SH","沪市"],["SZ","深市"],["BJ","北交所"]],factorVenue)+opt("sector","行业",[["","全部行业"],...Array.from(new Set(allStocks().map(r=>r[4]).filter(Boolean))).sort().map(s=>[s,s])],factorSector)+'</div>'+note(factorKey==="mom"?"按最近 60 个有效交易日的复权参考收益连乘，由高到低排序。":factorKey==="vol"?"按最近 20 个有效交易日收益率的样本标准差 × √252，由低到高排序。" :["pe","pb"].includes(factorKey)?"从低到高排列，仅纳入信号日为正的估值倍数。":"按当日换手率从高到低排序，缺失值不参与。"),'<a class="link-btn" href="#stocks/screen">按财务条件筛选 →</a>')+box("入选结果",(!f&&["mom","vol"].includes(factorKey)?empty("该交易日的动量与波动率正在入库。估值与换手率可先查询。"):table(["排名 / 股票","行业",factorHeading,"市值（亿元）","日涨跌"],rows.slice(factorPage*size,(factorPage+1)*size).map((o,i)=>[(factorPage*size+i+1)+"　"+sym(o.r),esc(o.r[4]),factorKey==="mom"?pct(o.v):fmt(o.v)+(["vol","turn"].includes(factorKey)?"%":""),fmt(o.r[14]==null?null:o.r[14]/10000),signed(o.r[10])]))+pager("factor",factorPage,rows.length,size)),(["mom","vol"].includes(factorKey)&&!factorSector&&f?'<button class="act" id="to-back">用此规则回测 →</button>':'<small>可用样本 '+fmt(rows.length,0)+' 只</small>'));
+ P.innerHTML=strategyHeader("factors")+factorTabs("factors")+box("筛选条件",'<div class="controls">'+opt("factor","排序因子",facs,factorKey)+opt("venue","市场",[["","全 A 股"],["SH","沪市"],["SZ","深市"],["BJ","北交所"]],factorVenue)+opt("sector","行业",[["","全部行业"],...Array.from(new Set(allStocks().map(r=>r[4]).filter(Boolean))).sort().map(s=>[s,s])],factorSector)+'</div>'+note(factorKey==="mom"?"按最近 60 个有效交易日的复权参考收益连乘，由高到低排序。":factorKey==="vol"?"按最近 20 个有效交易日收益率的样本标准差 × √252，由低到高排序。" :["pe","pb"].includes(factorKey)?"从低到高排列，仅纳入信号日为正的估值倍数。":"按当日换手率从高到低排序，缺失值不参与。"),'<a class="link-btn" href="#stocks/screen">按财务条件筛选 →</a>')+box("入选结果",(!f&&["mom","vol"].includes(factorKey)?empty("该交易日的动量与波动率正在入库。估值与换手率可先查询。"):table(["排名 / 股票","行业",factorHeading,"市值（亿元）","日涨跌"],rows.slice(factorPage*size,(factorPage+1)*size).map((o,i)=>[(factorPage*size+i+1)+"　"+sym(o.r),esc(o.r[4]),factorKey==="mom"?pct(o.v):fmt(o.v)+(["vol","turn"].includes(factorKey)?"%":""),fmt(o.r[14]==null?null:o.r[14]/10000),signed(o.r[10])]))+pager("factor",factorPage,rows.length,size)),(!factorSector&&rows.length?'<button class="act" id="to-back">带入组合回测 →</button>':'<small>可用样本 '+fmt(rows.length,0)+' 只</small>'));
  P.insertAdjacentHTML("beforeend",'<section class="box"><details><summary>保存与调用选股规则</summary><div class="controls" style="margin-top:12px"><label>规则名称 <input id="rule-name" maxlength="40" value="'+esc(facs.find(a=>a[0]===factorKey)[1]+(factorVenue?" · "+({SH:"沪市",SZ:"深市",BJ:"北交所"})[factorVenue]:"")+(factorSector?" · "+factorSector:""))+'"></label><button id="rule-save" class="quiet">保存规则</button></div><p id="rule-status" role="status" class="note"></p><div id="saved-list"></div></details></section>');
  $("rule-save").onclick=()=>{const label=$("rule-name").value.trim();if(!label){$("rule-status").textContent="请先填写一个规则名称。";$("rule-name").focus();return;}
   const item={label,factorKey,factorVenue,factorSector};changeRules(rs=>[...rs.filter(r=>r.label!==label),item],"已保存规则："+label);};
@@ -317,7 +317,7 @@ function factors(){
   $("single-test").onclick=()=>setSingleTest(factorKey,factorVenue);
  }else P.insertAdjacentHTML("beforeend",note("行业筛选采用本期股票分类。历史检验可选择全 A 股或单个交易市场。"));
  $("factor").onchange=e=>{factorKey=e.target.value;factorPage=0;redrawAt(factors,"factor");};$("venue").onchange=e=>{factorVenue=e.target.value;factorPage=0;redrawAt(factors,"venue");};$("sector").onchange=e=>{factorSector=e.target.value;factorPage=0;redrawAt(factors,"sector");};bindPager("factor",factors,d=>factorPage+=d);
- if($("to-back"))$("to-back").onclick=()=>{bt.factor=factorKey;bt.exchange=factorVenue;navigate("backtest");};
+ if($("to-back"))$("to-back").onclick=()=>{sendSingleRule(factorKey,factorVenue);navigate("portfolio");};
 }
 $("navigation").innerHTML=sections.map(([key,t,path])=>'<a href="#'+key+'" data-id="'+key+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>'+esc(t)+'</a>').join("");
 const statusText={ready:"已有日线",empty:"未返回收盘",denied:"权限受限"};
