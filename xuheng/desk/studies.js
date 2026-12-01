@@ -2,6 +2,7 @@ import {api, box, date, empty, esc, fmt, line, metric, note, pager, pct, select,
 import {navigate} from "./navigation.js";
 import {loadPlotly} from "./news-charts.js";
 import {factors,defaults,currentRule,weightInputs,sendRule} from "./multifactor.js";
+import {strategyHeader} from "./strategy-nav.js";
 
 const el=id=>document.getElementById(id);
 const markets=[["","全 A 股"],["SH","沪市"],["SZ","深市"],["BJ","北交所"]];
@@ -27,7 +28,7 @@ function metadata(env) {
 }
 const tabs=[["factors","单因子选股"],["factors/multi","多因子选股"],["factors/test","因子检验"]];
 export function factorTabs(active) {
-  return '<div class="pf-tabs" role="navigation" aria-label="选股研究">'+tabs.map(([r,t])=>'<a href="#'+r+'" '+(r===active?'aria-current="page"':'')+'>'+t+'</a>').join("")+'</div>';
+  return '<div class="factor-tabs" role="navigation" aria-label="选股与因子内容">'+tabs.map(([r,t])=>'<a href="#'+r+'" '+(r===active?'aria-current="page"':'')+'>'+t+'</a>').join("")+'</div>';
 }
 export function setSingleTest(k,venue) {
   test.rule=k;test.venue=venue;testResults=null;navigate("factors/test");
@@ -130,7 +131,7 @@ export function financialScreen(env) {
 }
 
 export function multiPage(env) {
-  const head=title("因子选股","按信号日可用数据计算因子排名。")+factorTabs("factors/multi");
+  const head=strategyHeader("factors/multi")+factorTabs("factors/multi");
   return setup(env,head,async(root,meta)=>{
     root.innerHTML=box("多因子配分",'<form id="mix-form"><div class="controls">'+select("mix-venue","股票池",markets,multi.venue)+'</div>'+
       weightInputs("w-",multi.weights)+
@@ -159,7 +160,7 @@ export function multiPage(env) {
           table(["排名","股票","综合分","配分依据"],res.rows.map(([c,score,vals,parts,annual],i)=>[res.page*25+i+1,env.symbol(c),fmt(score,3),
             '<details><summary>查看分项</summary>'+table(["因子","原值","百分位分","贡献分"],res.keys.map((k,j)=>[factors[k],fmt(vals[j])+(["pb","pe"].includes(k)?" 倍":"%"),fmt(parts[j]),fmt(parts[j]*multi.weights[k]/100)]))+
             (annual?note("ROE 取自 "+date(annual[0])+" 年报，公告日 "+date(annual[1])+"。"):"")+'</details>']))+
-          pager("multi",res.page,res.total,25),'<div class="actions"><button type="button" class="quiet" id="mix-test">检验当前规则 →</button><button type="button" class="act" id="mix-portfolio">用此规则回测 →</button></div>');
+          pager("multi",res.page,res.total,25),'<div class="actions"><button type="button" class="quiet" id="mix-test">检验当前规则 →</button><button type="button" class="act" id="mix-portfolio">带入组合回测 →</button></div>');
         el("mix-test").onclick=()=>{test.rule="multi";test.venue=multi.venue;testResults=null;navigate("factors/test");};
         el("mix-portfolio").onclick=()=>{sendRule(multi.weights,multi.venue);navigate("portfolio");};
         bindPages(out,delta=>{multi.page+=delta;run();});
@@ -178,7 +179,7 @@ function testWeights(){
   return test.rule==="multi"?multi.weights:Object.fromEntries(Object.keys(factors).map(k=>[k,k===test.rule?100:0]));
 }
 export function testPage(env) {
-  const head=title("因子选股","比较月末因子排名与随后一个完整持有月的表现。")+factorTabs("factors/test");
+  const head=strategyHeader("factors/test")+factorTabs("factors/test");
   return setup(env,head,async(root,meta)=>{
     test.from||=String(Number(meta.cutoff.slice(0,4))-3)+"0101";test.to||=meta.cutoff;
     root.innerHTML=box("检验条件",'<form id="ic-form" class="controls">'+select("ic-rule","规则",[["multi","当前多因子配分"],...Object.entries(factors)],test.rule)+

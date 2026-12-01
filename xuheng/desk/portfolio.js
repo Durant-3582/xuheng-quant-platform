@@ -21,7 +21,7 @@ export function remember(from,to){
 }
 export function portfolioStudy(ctx){
   const research=ctx.research;
-  ctx.panel.innerHTML='<div class="pf-tabs" aria-label="组合表现视图"><a href="#portfolio" '+(!research?'aria-current="page"':'')+'>区间回测</a><a href="#portfolio/research" '+(research?'aria-current="page"':'')+'>参数比较与样本外检验</a></div><div id="pf-view"></div>';
+  ctx.panel.innerHTML='<div id="pf-view"></div>';
   const view={...ctx,panel:ctx.panel.querySelector("#pf-view"),legacy:previous,readHistory,remember};
   if(research)comparisonTab(view);else rangeTab(view);
 }
@@ -42,8 +42,8 @@ function rangeTab(ctx){
   const preference=m=>cadences[group(m)]||{freq:m==="manual"?"hold":"1",days:"10"};
   let f=frequencyValue(r),days=r.intervalUnit==="days"?String(r.interval):preference(r.model).days;
   if(imported){
-    r.model="multi";r.weighting=factor.weight;factor.exchange=imported.venue;
-    f=cadences.multi?.freq||"1";latestRange=null;
+    r.model=imported.model;r.weighting=factor.weight;factor.exchange=imported.venue;
+    ({freq:f,days}=preference(r.model));latestRange=null;
   }
   if(openManual&&r.model!=="manual"){
     cadences[group(r.model)]={freq:f,days};Object.assign(r,{model:"manual",weighting:manualWeight});
@@ -133,5 +133,6 @@ function rangeTab(ctx){
     finally{if(isCurrent()&&ticket===revision){busy=false;update();}}
   };
   update();if(openManual||imported)save(values());
+  if(imported)feedback("已带入选股规则和市场。历史回测按各信号日重新选股，请确认持股数、费用和回测区间后运行。");
   if(latestRange?.day===day&&latestRange.key===JSON.stringify(values())){display(latestRange.result,latestRange.rules);feedback("回测已完成。");}
 }

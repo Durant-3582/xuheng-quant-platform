@@ -38,4 +38,20 @@ assert.equal(frame.hash,"#stocks/000001.SZ");
 assert.equal(hostHistory.length,3);
 docEvents.click({target:{closest:()=>anchor},button:0,metaKey:true,preventDefault(){throw Error("should open as a public link");}});
 assert.equal(childEvents.length,5);
-console.log("PASS: one history entry per click, back, forward, deep links, preserved settings and new-tab links.");
+for(const route of ["backtest","strategies"]){
+  navigate(route);
+  assert.equal(frame.hash,"#portfolio");
+  assert.equal(course.searchParams.get("page"),"portfolio");
+  assert.equal(course.searchParams.get("tab"),null);
+}
+for(const route of ["factors","factors/multi","factors/test","portfolio/research","portfolio/manual"]){
+  navigate(route);
+  assert.equal(frame.hash,"#"+route);
+  assert.equal(course.searchParams.get("course"),"example");
+}
+apply("https://course.example/?course=example&page=strategies");
+startNavigation("backtest");
+assert.equal(frame.hash,"#portfolio");
+assert.equal(course.searchParams.get("page"),"portfolio");
+assert.equal(course.searchParams.get("course"),"example");
+console.log("PASS: click/back/forward, old strategy links, factor subviews, comparison/manual links and preserved settings.");

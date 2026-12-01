@@ -58,8 +58,9 @@ def signing_key(provider):
 
 
 def clean_route(page, detail=""):
-    if page=="strategies":
-        page="backtest"
+    if page in ("strategies", "backtest"):
+        page="portfolio"
+        detail=""
     if page not in ROUTES:
         return "overview"
     if detail in SUBPAGES.get(page, ()):

@@ -19,12 +19,23 @@ export function totalText(w) {
 const handoff="xuheng.pending-factor-rule.v1";
 let pending;
 export function sendRule(weights,venue) {
-  pending={weights:{...weights},venue};
+  pending={weights:{...weights},venue,model:"multi"};
+  try{sessionStorage.setItem(handoff,JSON.stringify(pending));}catch{}
+}
+export function sendSingleRule(factor,venue) {
+  if(!Object.hasOwn(factors,factor))return;
+  // Transfer a historical selection rule, never the current ranking's symbols.
+  const weights=Object.fromEntries(Object.keys(factors).map(k=>[k,k===factor?100:0]));
+  pending={weights,venue,model:["mom","vol","pb"].includes(factor)?factor:"multi"};
   try{sessionStorage.setItem(handoff,JSON.stringify(pending));}catch{}
 }
 export function takeRule(){
   let value=pending;
-  try{value??=JSON.parse(sessionStorage.getItem(handoff));sessionStorage.removeItem(handoff);}catch{}
+  try{const raw=sessionStorage.getItem(handoff);sessionStorage.removeItem(handoff);value??=JSON.parse(raw);}catch{}
   pending=null;
-  return value?.weights&&validMix(value.weights)&&["","SH","SZ","BJ"].includes(value.venue)?value:null;
+  if(!value?.weights||!validMix(value.weights)||!["","SH","SZ","BJ"].includes(value.venue))return null;
+  const model=value.model??"multi";
+  if(!["multi","mom","vol","pb"].includes(model))return null;
+  if(model!=="multi"&&value.weights[model]!==100)return null;
+  return {weights:{...value.weights},venue:value.venue,model};
 }
