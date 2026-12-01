@@ -65,7 +65,11 @@ with patch("requests.sessions.Session.request",side_effect=AssertionError("unexp
     assert app.query_params["symbol"]==["000300.SH"]
     assert browser("/api/workspace?view=factors","factors")["factors"]["latest"]
     assert browser("/api/strategy?factor=vol&from=20240101&to=20241231","backtest")["sim"]["curve"]
-    assert app.query_params["page"]==["strategies"]
+    assert app.query_params["page"]==["portfolio"]
+    for route in ("factors/multi", "factors/test"):
+        browser("/route",route)
+        assert app.query_params["page"]==["factors"]
+        assert app.query_params["tab"]==[route.split("/")[1]]
     rule=dict(model="mom",count=5,weighting="equal",interval=1,bench="000300.SH",fee=10,trainFrom="20240101",trainTo="20241231")
     assert browser("/api/portfolio","portfolio",{"action":"range","rules":rule})["result"]["main"]["curve"]
     browser("/route","portfolio/research")
@@ -73,6 +77,10 @@ with patch("requests.sessions.Session.request",side_effect=AssertionError("unexp
     browser("/route","overview")
     assert "page" not in app.query_params and "symbol" not in app.query_params and "tab" not in app.query_params
 from xuheng import desk_host
+for legacy in ("backtest", "strategies"):
+    assert desk_host.clean_route(legacy)=="portfolio"
+assert desk_host.clean_route("portfolio","research")=="portfolio/research"
+assert desk_host.clean_route("portfolio","manual")=="portfolio/manual"
 with tempfile.TemporaryDirectory() as temp:
     assets = Path(temp)
     script = assets / "view.js"
