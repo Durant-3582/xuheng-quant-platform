@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from xuheng.archive import Archive
 from xuheng.assistant import request_answer
-from xuheng.assistant_site import TABLES
+from xuheng.assistant_site import TABLES, PERSONAL_SERIES
 from xuheng.assistant_tools import execute
 from xuheng.factor_studies import analyze
 
@@ -154,7 +154,7 @@ class ArchiveParity(unittest.TestCase):
         with patch("xuheng.news_store.cache.get",return_value={"checked":article["time"],"articles":[article]}):
             for table,(_,cols) in TABLES.items():
                 args={"symbols":["000300.SH"]} if table=="index_members" else (
-                    {"symbols":["600519.SH"]} if table in ("bars","stock_beta","beta_history","stock_study","valuations","reports") else {})
+                    {"symbols":["600519.SH"]} if table in PERSONAL_SERIES else {})
                 with self.subTest(table=table):
                     out=query(self.store,[table],f"SELECT * FROM {table} LIMIT 1",**args)["rows"]
                     self.assertEqual(list(out[0]),cols.split())
