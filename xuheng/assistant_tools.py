@@ -46,6 +46,7 @@ TOOLS = [
     tool("query_site","自由查询序衡自己的研究数据，支持 SQLite SELECT、JOIN、GROUP BY、排序、窗口函数和样本标准差 stdev。"
          "先用 describe_site_data 看列。stock_beta 为最新120日配对（含基准、日期、相关系数）；beta_history 为历史；"
          "stock_study 为原网页诊断、均线、估值分位、模拟收益和一年相对判断；reports 为已披露财报。"
+         "stock_technicals 为页面同口径的RSI12、布林带及最新/指定日短期状态；technical_history 可查逐日状态、触发实例与数据依据。"
          "还可查日线、指数成分、新闻、行业和全市场截面。例：tables=[stock_beta]，symbols=[贵州茅台,五粮液]，"
          "sql=SELECT name,benchmark,day,observations,beta FROM stock_beta。输出列可用中文别名。"
          "不指定证券可对市场截面全量统计；指定证券的表用 symbols 选取源数据。不同来源日期以证据为准。",

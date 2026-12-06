@@ -15,6 +15,10 @@ from .study_store import bucket, edition
 
 
 # Column names are the contract presented to the model. Dates are YYYYMMDD except news timestamps.
+TECHNICAL_COLUMNS = ("symbol name as_of day price_anchor_day close comparable_close observations "
+                     "rsi12 rsi_avg_gain rsi_avg_loss boll_lower boll_middle boll_upper boll_bandwidth_pct "
+                     "state_code state_label state_reason trigger_day trigger_rsi12 trigger_comparable_close "
+                     "trigger_boll_lower trigger_boll_upper lookback_sessions note")
 TABLES = {
     "securities": ("证券目录，行业和名称为当前目录；status=L 上市、D 退市、P 暂停上市。", "symbol name kind exchange industry status listed delisted category"),
     "market_snapshot": ("市场总览最近盘后截面；当日有报价的在市 A 股条件为 kind='stock' AND status='L' AND close IS NOT NULL。涨跌、换手为百分数；成交额千元，总市值万元。", "day symbol name kind exchange industry status close pct amount_thousand pe_ttm pb market_cap_wan turnover_pct"),
@@ -23,6 +27,8 @@ TABLES = {
     "stock_beta": ("指定股票，截至 as_of 最近一组 120 对实际配对单日收益。市场基准默认沪深300价格指数；Beta、相关系数无单位。精确日期加 WHERE day。", "symbol name benchmark window_start day observations beta correlation covariance_pp2 benchmark_variance_pp2 note"),
     "beta_history": ("指定股票相对 benchmark 的全部可估滚动 Beta 日期点，按 SQL 日期筛选；计算使用足够的前置历史。", "symbol name benchmark day beta"),
     "stock_study": ("指定股票，与个股研究共用算法。价格以元计，百分位、收益、回撤、模拟、仓位、波动率以百分数计，relative_median_pp 是百分点。历史非月末可能缺估值，position_basis 说明实际口径。一年相对表现用对应全收益指数。", "symbol name benchmark day close ma20 ma60 ma200 trend_score rating position_basis pe_ttm pe_percentile_pct pb pb_percentile_pct ref_low ref_high atr14 risk_line cap_pct volatility_1y_pct drawdown_1y_pct return_20d_pct relative_20d_pp amount_change_pct sim_win_pct sim_median_pct sim_paths relative_rating relative_months relative_wins relative_median_pp sim_p05_pct sim_p25_pct sim_p75_pct sim_p95_pct sim_drawdown_p05_pct valuation_samples valuation_start valuation_end relative_independent_periods note"),
+    "stock_technicals": ("指定股票截至 as_of 的 RSI12、布林带20日/2倍总体标准差及短期状态，直接使用个股页面算法。价格和平均涨跌额为元；RSI是0–100指标值，带宽为百分数。day 是实际观测日，as_of 是请求截止日；当期无成交状态为 paused。可与 stock_study 联查主评级。", TECHNICAL_COLUMNS),
+    "technical_history": ("指定股票连续可比区间的逐日 RSI、布林带及短期状态。可按 state_code='hot'/'cold'/'cooling'/'repair' 查真实触发实例，normal 未触发、insufficient 样本不足。close 为当日原始收盘；comparable_close、轨道和触发日价格以 price_anchor_day 为锚，历史比较须使用同口径列。精确查询历史日建议指定 as_of 并 WHERE day=。", TECHNICAL_COLUMNS),
     "valuations": ("指定股票的月末 PE_TTM / PB 归档，最新日估值见 market_snapshot。", "symbol day pe_ttm pb"),
     "reports": ("指定股票截至 as_of 已公告的各报告期财报。ROE 年初至期末累计，增速同比；eps 元，其余百分数。", "symbol name period announced eps roe gross_margin debt_ratio revenue_yoy profit_yoy"),
     "financial_snapshot": ("全市场当前研究截面，用于自由筛选、排序或与行情联查。period 参数指定报告期，默认各公司最新一期。ROE 为累计值，增速同比。", "symbol period announced eps roe gross_margin debt_ratio revenue_yoy profit_yoy"),
@@ -36,8 +42,9 @@ TABLES = {
     "news_sectors": ("快讯编号与新闻行业标签，多对多。", "article_id industry"),
 }
 TEXT = set("symbol name kind exchange industry status listed delisted category day first_day last_day benchmark "
-           "window_start valuation_start valuation_end note rating position_basis relative_rating period announced index_code article_id published title".split())
-PERSONAL_SERIES = {"bars","stock_beta","beta_history","stock_study","valuations","reports","index_members"}
+           "window_start valuation_start valuation_end note rating position_basis relative_rating period announced index_code article_id published title "
+           "as_of price_anchor_day state_code state_label state_reason trigger_day".split())
+PERSONAL_SERIES = {"bars","stock_beta","beta_history","stock_study","stock_technicals","technical_history","valuations","reports","index_members"}
 STUDY_DATE = {"financial_snapshot","factor_values","industries"}
 NEWS = {"news","news_stocks","news_sectors"}
 TOOLS_DIR = Path(__file__).parent
@@ -56,7 +63,7 @@ def catalog(names=None):
 def metric_program():
     # Only repository-owned pure functions enter this runtime. Data is supplied as a function argument.
     modules = [(TOOLS_DIR / "desk" / f).read_text(encoding="utf8").replace("export ", "")
-               for f in ("beta.js", "stock-analysis.js", "diagnosis.js")]
+               for f in ("beta.js", "stock-analysis.js", "diagnosis.js", "stock-technicals.js")]
     return "\n".join([*modules,(TOOLS_DIR / "desk" / "assistant-metrics.js").read_text(encoding="utf8")])
 
 
@@ -131,6 +138,24 @@ class Sources:
         for row in json.loads(result):
             yield (code,name,bench[0],*row)
 
+    def technicals(self, key, item):
+        code,name = item[:2]
+        status,bars = self.series(code)
+        historical = self.cutoff != self.store.day
+        payload = dict(mode="technicals" if key=="stock_technicals" else "technical_history", code=code,
+            bars=bars, stockStatus=status, asOf=self.cutoff, historical=historical,
+            listed=max(item[6] or "20000101","20211115" if code.endswith(".BJ") else "20000101"),
+            last=item[7] or self.cutoff,
+            active=(not item[7] or self.cutoff < item[7]) if historical else item[5]=="L",
+            calendar=[d for d in self.store.daily["dates"] if bars and bars[0][0] <= d <= bars[-1][0]],
+            quote=None if historical else dict(d=self.cutoff,close=item[9]))
+        self.notes.append("RSI12 与布林带20日/2倍总体标准差、短期状态直接共用个股页面算法；仅描述短期状态，不改变主评级、仓位上限或一年相对表现。")
+        self.notes.append("联合条件：RSI≥70且可比收盘≥上轨为偏热，RSI≤30且可比收盘≤下轨为超跌；上下轨重合不判极端。回落/修复使用此前5个市场交易日最近一次联合极端，随后回轨且RSI分别<70/>30，停牌不延长期限。")
+        self.notes.append("价格与轨道须用同口径比较。先计算完整历史指标，再按SQL选日期；短期状态仅用当日及此前观测。")
+        if status != "ready": self.notes.append(code+" 日线状态 "+status)
+        result=self.js.get("assistantStockData")(json.dumps(payload,separators=(",",":"),allow_nan=False))
+        yield from ((code,name,*row) for row in json.loads(result))
+
     def selected_rows(self, key):
         if not self.items:
             raise ValueError(key+" 需要 symbols。可先用 securities、因子排名或财务筛选查找证券。")
@@ -140,6 +165,8 @@ class Sources:
                 raise ValueError(key+" 适用于个股；"+name+" 的证券类别为 "+kind+"。")
             if key in ("stock_beta","beta_history","stock_study"):
                 yield from self.metrics(key,item)
+            elif key in ("stock_technicals","technical_history"):
+                yield from self.technicals(key,item)
             elif key == "bars":
                 status,bars = self.series(code)
                 self.notes.append(code+" 日线状态 "+status)
