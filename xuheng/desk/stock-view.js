@@ -1,9 +1,10 @@
 import {api,box,date,empty,esc,fmt,line,metric,note,pct,requireDay,select,table} from "./lab.js";
 import {assessment,forwardStudy,relativeHistory,researchPrices,signalHistory,signalRating,simulateYear,valuationProfile,yearRisk} from "./stock-analysis.js";
+import {RSI_PERIOD,BOLL_PERIOD,technicalSeries,technicalPosition} from "./stock-technicals.js";
 
 const $=id=>document.getElementById(id);
 const windows=[20,60,200], colors=["#176552","#b28c4a","#55769b","#a15341"];
-const options={tab:"value",averages:new Set(windows),multiple:"pe"};
+const options={tab:"value",averages:new Set(windows),multiple:"pe",boll:false,rsi:true};
 const tabs=[["value","历史估值位置"],["scenarios","一年收益情景"],["risk","回撤与市场联动"]];
 const ratio=v=>Number.isFinite(v)?pct(v*100):"—";
 const share=v=>Number.isFinite(v)?fmt(v*100,1)+"%":"—";
@@ -27,7 +28,12 @@ function valuations(code,day){
 
 export function stockLayout(plot,yearControl,benchControl){
   const toggles=windows.map((n,i)=>'<label><input type="checkbox" data-ma="'+n+'" '+(options.averages.has(n)?"checked":"")+'><i style="background:'+colors[i+1]+'"></i>'+n+' 日均线</label>').join("");
-  const price=box("价格与趋势",'<div class="research-ma"><span><i style="background:'+colors[0]+'"></i>收盘</span>'+toggles+'</div>'+plot);
+  const technicalToggles='<label><input type="checkbox" id="stock-boll" '+(options.boll?"checked":"")+'><i class="boll-swatch"></i>布林带</label>'+
+    '<label><input type="checkbox" id="stock-rsi-toggle" '+(options.rsi?"checked":"")+'>RSI</label>';
+  const price=box("价格与趋势",'<div class="research-ma"><span><i style="background:'+colors[0]+'"></i>收盘</span>'+toggles+technicalToggles+'</div>'+plot+
+    '<section id="stock-rsi-panel" class="stock-technical" '+(options.rsi?"":"hidden")+'><div class="technical-heading"><h3>RSI · '+RSI_PERIOD+' 日</h3><span id="stock-rsi-reading"></span></div>'+
+      '<div id="stock-rsi-plot">'+empty("等待价格数据…")+'</div><p class="note">0–100 表示近期涨跌力量的相对强弱；虚线为 30、70 参考位。</p></section>'+
+    '<details class="research-detail" id="stock-technical-evidence"><summary>查看 RSI 与布林带依据</summary><div id="stock-technical-readings">'+empty("等待价格数据…")+'</div></details>');
   const verdict=box("研究结论",'<div id="research-verdict">'+empty("正在读取历史观测…")+'</div>'+
     '<section class="research-year"><h3>未来一年相对表现</h3><div class="controls">'+yearControl+'</div><div id="research-relative">'+empty("正在核对历史信号与基准…")+'</div></section><div id="research-levels"></div>'+
     detail("查看行情与基准依据",'<div id="stock-diagnosis"></div>'));
@@ -137,6 +143,7 @@ function scenarioPanel(sim,active,status){
 
 export function stockResearch({row,day,current,chart,range}){
   let prices,profile,result,risk,market,scenario,bench,history,rating;
+  let technical=[],technicalByDay=new Map();
   let active=false,complete=false,valueError="",editionDay=null;
   const quote={d:day,close:row[9],pe:row[12],pb:row[13]};
   function showRelative(){
@@ -147,17 +154,44 @@ export function stockResearch({row,day,current,chart,range}){
     if(retry)retry.onclick=bench.retry;
   }
   function drawPrice(){
-    if(!prices?.end)return;
+    if(!current()||!prices?.end)return;
     const visible=prices.points.filter(p=>p.d>=range());
     if(!visible.length){$("security-plot").innerHTML=empty("所选区间没有可比的成交收盘。");return;}
     const traces=[{name:"可比收盘",color:colors[0],data:visible.map(p=>[p.d,p.adj])}];
-    windows.forEach((n,i)=>{if(options.averages.has(n))traces.push({name:n+" 日均线",color:colors[i+1],
+    windows.forEach((n,i)=>{if(options.averages.has(n)&&!(options.boll&&n===BOLL_PERIOD))traces.push({name:n+" 日均线",color:colors[i+1],
       data:visible.filter(p=>Number.isFinite(p.ma[i])).map(p=>[p.d,p.ma[i]])});});
+    const technicalVisible=visible.map(p=>technicalByDay.get(p.d));
+    const boll=technicalVisible.filter(p=>p?.boll);
+    if(options.boll){
+      traces.push({name:"布林中轨 / 20 日均线",color:colors[1],data:boll.map(p=>[p.d,p.boll.middle])});
+      traces.push(...[["upper","布林上轨"],["lower","布林下轨"]].map(([key,name])=>({name,color:"#7c6d99",width:1.3,dash:[4,3],data:boll.map(p=>[p.d,p.boll[key]])})));
+    }
     const band=result?.basis?[result.low,result.high]:null;
-    chart("sec-chart",traces,{band,reference:prices.stop});
+    chart("sec-chart",traces,{band,reference:prices.stop,envelope:options.boll?{data:boll.map(p=>[p.d,p.boll.lower,p.boll.upper])}:null});
     $("sec-legend").innerHTML=note("曲线按除权参考前收盘衔接，以末次成交收盘为锚。"+
       (band?"浅绿色带为 "+date(prices.end.d)+" 的 "+result.basis+"参考区间。":"")+
-      (prices.stop!==null?"红色虚线为当期风险参考线。":""));
+      (prices.stop!==null?"红色虚线为当期风险参考线。":""))+
+      (options.boll?note(boll.length?"紫色布林带为逐日 20 日均线 ± 2 倍标准差，中轨与 20 日均线合并显示。":"不足 20 个可比收盘，暂不能绘制布林带。"):"");
+    drawTechnicals(visible,technicalVisible);
+  }
+  function drawTechnicals(visible,rows){
+    const last=technical.at(-1),position=technicalPosition(last,prices.end.adj);
+    $("stock-rsi-panel").hidden=!options.rsi;
+    if(options.rsi){
+      const values=rows.filter(p=>Number.isFinite(p?.rsi));
+      $("stock-rsi-reading").textContent=Number.isFinite(last?.rsi)?fmt(last.rsi)+" · "+position.strength+" · "+date(last.d):"样本不足";
+      $("stock-rsi-plot").innerHTML=values.length?line("stock-rsi-chart"):empty("RSI（12 日）需要至少 13 个连续可比的成交收盘。");
+      if(values.length)chart("stock-rsi-chart",[{name:"RSI（12 日）",color:"#55769b",data:rows.map(p=>[p.d,p.rsi])}],
+        {yRange:[0,100],ticks:[0,30,50,70,100],guides:[30,70],dates:visible.map(p=>p.d)});
+    }
+    $("stock-technical-readings").innerHTML=pairs([
+      ["数据与日期",esc(row[1])+" · "+esc(row[0])+" · "+date(prices.end.d)+"。基于本站归档的 Tushare 日线计算，与上方价格曲线使用同一套可比收盘。"],
+      ["RSI（12 日）",Number.isFinite(last?.rsi)?fmt(last.rsi)+"，处于"+position.strength+"。平滑上涨额 "+fmt(last.gain,4)+" 元，平滑下跌额 "+fmt(last.loss,4)+" 元。":"不足 13 个连续可比收盘，留空。"],
+      ["RSI 计算", "先取 12 次涨跌的上涨额、下跌额均值；此后按（前值 × 11 + 当日值）÷ 12 递推。RSI = 上涨额 ÷（上涨额 + 下跌额）× 100。完全不变时记 50，仅上涨记 100，仅下跌记 0。"],
+      ["布林带（20 日，2 倍标准差）",last?.boll?"下轨 "+fmt(last.boll.lower)+" 元 · 中轨 "+fmt(last.boll.middle)+" 元 · 上轨 "+fmt(last.boll.upper)+" 元；收盘："+position.location+"，相对带宽 "+share(position.bandwidth)+"。":"不足 20 个连续可比收盘，留空。"],
+      ["布林带计算","中轨为最近 20 个可比收盘的简单平均，上下轨为中轨 ± 2 倍总体标准差（方差除以 20）；带宽 =（上轨 − 下轨）÷ 中轨。"],
+      ["观察口径","先用完整历史计算，再裁剪显示区间；停牌不补作成交日，报价中断后重新积累。RSI 高低位与布林带位置描述价格状态，不直接改变当前评级。"]
+    ]);
   }
   function valuePanel(){
     const dst=$("research-value");
@@ -210,10 +244,15 @@ export function stockResearch({row,day,current,chart,range}){
   document.querySelectorAll("[data-ma]").forEach(input=>input.onchange=()=>{
     const n=Number(input.dataset.ma);if(input.checked)options.averages.add(n);else options.averages.delete(n);drawPrice();
   });
+  $("stock-boll").onchange=e=>{options.boll=e.target.checked;drawPrice();};
+  $("stock-rsi-toggle").onchange=e=>{options.rsi=e.target.checked;$("stock-rsi-panel").hidden=!options.rsi;drawPrice();};
   function unavailable(reason){
     if(!current())return;
     for(const id of ["research-verdict","research-relative","research-value","research-scenarios","research-risk"])$(id).innerHTML=empty(reason);
     $("research-levels").replaceChildren();
+    $("stock-rsi-reading").textContent="";
+    $("stock-rsi-plot").innerHTML=empty(reason);
+    $("stock-technical-readings").innerHTML=empty(reason);
   }
   async function loadValues(){
     if(!current()||!prices?.end)return;
@@ -242,6 +281,7 @@ export function stockResearch({row,day,current,chart,range}){
       const last=row[7]||day;
       prices=researchPrices(bars.filter(b=>{const d=b.day.replaceAll("-","");return d>=first&&d<=last;}),calendar);
       if(!prices.end){unavailable("没有可用于诊断的有效成交日。");return;}
+      technical=technicalSeries(prices.points);technicalByDay=new Map(technical.map(p=>[p.d,p]));
       active=row[5]==="L"&&prices.end.d===day&&Number.isFinite(quote.close)&&Math.abs(quote.close-prices.end.close)<0.005;
       scenario=active?simulateYear(prices,row[0]):null;
       risk=yearRisk(prices);drawPrice();display();loadValues();

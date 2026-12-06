@@ -36,16 +36,18 @@ export function pager(id,page,total,size){
 }
 export const select=(id,label,opts,value)=>'<label>'+esc(label)+' <select id="'+id+'">'+opts.map(([v,t])=>'<option value="'+esc(v)+'" '+(String(v)===String(value)?"selected":"")+'>'+esc(t)+'</option>').join("")+'</select></label>';
 export const line=(id)=>'<div class="chart"><canvas id="'+id+'" tabindex="0" role="img" aria-label="历史曲线，左右方向键可查看各日数值"></canvas><div class="tip" hidden></div></div>';
-export function draw(id,traces,{band=null,reference=null}={}){
+export function draw(id,traces,{band=null,reference=null,yRange=null,ticks=null,guides=[],envelope=null,dates=null}={}){
  const c=document.getElementById(id);if(!c)return;const wrap=c.parentElement,tip=wrap.querySelector(".tip");
  const points=traces.flatMap(t=>t.data).filter(p=>Number.isFinite(p[1]));if(!points.length){wrap.innerHTML=empty("所选区间没有共同的有效数据。");return;}
- const days=Array.from(new Set(points.map(p=>p[0]))).sort(), positions=new Map(days.map((d,i)=>[d,i]));
+ const days=Array.from(new Set([...(dates||[]),...points.map(p=>p[0])])).sort(), positions=new Map(days.map((d,i)=>[d,i]));
  const vals=points.map(p=>p[1]);
  if(band)vals.push(...band);
  if(Number.isFinite(reference))vals.push(reference);
- const rawMin=vals.reduce((a,b)=>Math.min(a,b),Infinity),rawMax=vals.reduce((a,b)=>Math.max(a,b),-Infinity),margin=(rawMax-rawMin)*.07||Math.abs(rawMax)*.01||1,lo=rawMin-margin,hi=rawMax+margin;
+ const rawMin=vals.reduce((a,b)=>Math.min(a,b),Infinity),rawMax=vals.reduce((a,b)=>Math.max(a,b),-Infinity),margin=(rawMax-rawMin)*.07||Math.abs(rawMax)*.01||1;
+ const fixed=Array.isArray(yRange)&&yRange.length===2&&yRange.every(Number.isFinite)&&yRange[1]>yRange[0];
+ const lo=fixed?yRange[0]:rawMin-margin,hi=fixed?yRange[1]:rawMax+margin;
  const colors=["#176552","#b28c4a","#6375a3","#a25949","#687d71"];let focus=null;
- const cached=traces.map((t,i)=>({...t,color:t.color||colors[i%colors.length],v:new Map(t.data)}));
+ const cached=traces.map((t,i)=>({...t,color:t.color||colors[i%colors.length],v:new Map(t.data),valid:t.data.filter(p=>Number.isFinite(p[1]))}));
  function paint(){
    if(!c.isConnected){o.disconnect();return;}
    const width=Math.max(c.clientWidth,120),height=Math.max(c.clientHeight,120),scale=Math.min(window.devicePixelRatio||1,2);
@@ -54,10 +56,16 @@ export function draw(id,traces,{band=null,reference=null}={}){
    const X=i=>days.length===1?(left+right)/2:left+i/(days.length-1)*(right-left),Y=v=>bottom-(v-lo)/(hi-lo)*(bottom-top);
    ctx.font="11px system-ui";ctx.fillStyle="#586d67";ctx.textAlign="right";
    if(band){ctx.fillStyle="rgba(34,122,99,.11)";ctx.fillRect(left,Y(band[1]),right-left,Math.max(2,Y(band[0])-Y(band[1])));ctx.fillStyle="#586d67";}
-   for(let i=0;i<4;i++){const v=lo+(hi-lo)*i/3,y=Y(v);ctx.strokeStyle="#e4ebe5";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(fmt(v,Math.abs(v)>999?0:2),left-7,y+4);}
+   if(envelope){
+     const rows=envelope.data.filter(([d,l,h])=>positions.has(d)&&Number.isFinite(l)&&Number.isFinite(h)&&l<=h);
+     if(rows.length>1){ctx.fillStyle=envelope.color||"rgba(120,106,151,.10)";ctx.beginPath();rows.forEach(([d,l,h],i)=>ctx[i?"lineTo":"moveTo"](X(positions.get(d)),Y(h)));rows.slice().reverse().forEach(([d,l])=>ctx.lineTo(X(positions.get(d)),Y(l)));ctx.closePath();ctx.fill();ctx.fillStyle="#586d67";}
+   }
+   const labels=ticks||Array.from({length:4},(_,i)=>lo+(hi-lo)*i/3);
+   for(const v of labels){if(!Number.isFinite(v)||v<lo||v>hi)continue;const y=Y(v);ctx.strokeStyle="#e4ebe5";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.fillText(fmt(v,(ticks||Math.abs(v)>999)?0:2),left-7,y+4);}
+   for(const v of guides){if(!Number.isFinite(v)||v<lo||v>hi)continue;ctx.strokeStyle="#a6b2ad";ctx.lineWidth=1;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(left,Y(v));ctx.lineTo(right,Y(v));ctx.stroke();ctx.setLineDash([]);}
    ctx.textAlign="left";ctx.fillText(date(days[0]),left,height-5);ctx.textAlign="right";ctx.fillText(date(days.at(-1)),right,height-5);
    if(Number.isFinite(reference)){ctx.strokeStyle="#a64b46";ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(left,Y(reference));ctx.lineTo(right,Y(reference));ctx.stroke();ctx.setLineDash([]);}
-   for(const t of cached){if(t.data.length===1){const [d,v]=t.data[0];ctx.fillStyle=t.color;ctx.beginPath();ctx.arc(X(positions.get(d)),Y(v),3,0,Math.PI*2);ctx.fill();continue;}ctx.beginPath();ctx.strokeStyle=t.color;ctx.lineWidth=2;let started=false;for(const [d,v] of t.data){if(v==null)continue;const x=X(positions.get(d)),y=Y(v);if(!started){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);}ctx.stroke();}
+   for(const t of cached){if(t.valid.length===1){const [d,v]=t.valid[0];ctx.fillStyle=t.color;ctx.beginPath();ctx.arc(X(positions.get(d)),Y(v),3,0,Math.PI*2);ctx.fill();continue;}ctx.beginPath();ctx.strokeStyle=t.color;ctx.lineWidth=t.width||2;ctx.setLineDash(t.dash||[]);let started=false;for(const [d,v] of t.data){if(!Number.isFinite(v)){started=false;continue;}const x=X(positions.get(d)),y=Y(v);if(!started){ctx.moveTo(x,y);started=true;}else ctx.lineTo(x,y);}ctx.stroke();ctx.setLineDash([]);}
    if(focus!==null){const d=days[focus],x=X(focus);ctx.strokeStyle="#73908b";ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,bottom);ctx.stroke();ctx.setLineDash([]);tip.textContent=date(d)+"\n"+cached.filter(t=>t.v.has(d)).map(t=>t.name+" "+fmt(t.v.get(d))).join("\n");tip.hidden=false;tip.style.left=Math.max(2,Math.min(x+8,width-tip.offsetWidth-4))+"px";tip.style.top=(top+tip.offsetHeight+6)+"px";}else{tip.hidden=true;}
  }
  const o=new ResizeObserver(paint);o.observe(c);paint();
