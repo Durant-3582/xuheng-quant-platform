@@ -56,7 +56,7 @@ def quotes(store, query):
             [r[0], r[1] if r[0] == first else r[4]] for r in data["bars"] if r[0] in wanted])
     # Keep repeated column names off the wire. The browser expands rows for its charts.
     result = dict(until=store.day, status=data["status"], fields=BAR_FIELDS, rows=data["bars"])
-    if item[2] == "stock" and data["bars"]:
+    if item[2] in ("stock", "index") and data["bars"]:
         result["calendar"] = [d for d in store.daily["dates"] if data["bars"][0][0] <= d <= data["bars"][-1][0]]
     return result
 
