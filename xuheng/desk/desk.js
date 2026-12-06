@@ -7,6 +7,7 @@ import {portfolioStudy} from "./portfolio.js";
 import {strategyHeader} from "./strategy-nav.js";
 import {sendSingleRule} from "./multifactor.js";
 import {rangeControl,bindRange} from "./ranges.js";
+import {indexCompareControls,bindIndexComparison} from "./index-comparison.js";
 import {searchField as nameInput,bindSearch} from "./search.js";
 import {rollingBeta} from "./beta.js";
 import {totalReturnCodes} from "./stock-analysis.js";
@@ -47,7 +48,8 @@ const dayKey=d=>d.replaceAll("-","");
 const detailRanges={stocks:{days:252,custom:false},indices:{days:252,custom:false}};
 const overviewRange={days:126,custom:false};
 let betaBenchmark=bench;
-let industry="",detailPage=0,indexFilter="",indexScope="",indPage=0,factorKey="mom",factorVenue="",factorPage=0,factorSector="",overviewBench=bench,secondBench="000905.SH";
+let industry="",detailPage=0,indexFilter="",indexScope="",indPage=0,factorKey="mom",factorVenue="",factorPage=0,factorSector="",overviewBench=bench;
+const indexSelection={codes:["000905.SH"],hidden:new Set()};
 const ruleKey="xuheng.filters.v1";
 const validateRules=rs=>Array.isArray(rs)?rs.filter(r=>r&&typeof r.label==="string"&&["mom","vol","pe","pb","turn"].includes(r.factorKey)&&["","SH","SZ","BJ"].includes(r.factorVenue)&&typeof r.factorSector==="string"):[];
 let savedFilters=[],ruleStorageFailed=false;
@@ -166,7 +168,7 @@ async function security(ticket){
  if(detailSymbol!==code){detailPage=0;detailSymbol=code;}
  let html=title(isIndex?"指数中心":"个股研究",isIndex?"查找指数，并在共同交易日比较走势。":"查询个股行情、诊断依据和财务披露。")+nameInput("quick",isIndex?"搜索指数名称或代码":"搜索股票名称或代码");
  const summary='<div class="summary"><span>'+esc(code)+'</span><span>'+esc(venues[row[3]]||row[3])+' · '+esc(row[4]||"未分类")+'</span><span>'+esc(row[5]==="D"?"已终止 / 退市":sourceScopes[row[8]])+'</span></div><div class="metrics">'+metric("最新收盘",fmt(row[9]),row[9]==null?"当日无报价":date(app.day))+metric("日涨跌",pct(row[10]))+(isIndex?metric("发布日期",date(row[6]))+metric("成交额",fmt(row[11]!=null?row[11]/100000:null),"亿元"):metric("滚动市盈率",fmt(row[12]),"倍")+metric("市净率",fmt(row[13]),"倍"))+'</div>';
- const plot='<div class="controls">'+rangeControl("range","行情区间",[[20,"近 20 日"],[60,"近 60 日"],[252,"近 1 年"],...(!isIndex?[[756,"近 3 年"]]:[]),[0,"全部历史"]],range)+(isIndex?opt("second","比较指数",[["","仅看本指数"],...benchOpts().filter(v=>v[0]!==code)],secondBench!==code?secondBench:""):"")+'</div><div id="security-plot">'+line("sec-chart")+'</div><div id="sec-legend"></div><div id="metadata" class="note"></div>';
+ const plot='<div class="controls">'+rangeControl("range","行情区间",[[20,"近 20 日"],[60,"近 60 日"],[252,"近 1 年"],...(!isIndex?[[756,"近 3 年"]]:[]),[0,"全部历史"]],range)+'</div>'+(isIndex?indexCompareControls():"")+'<div id="security-plot">'+line("sec-chart")+'</div><div id="sec-legend"></div>'+(isIndex?'<div id="index-statistics" aria-live="polite"></div>':"")+'<div id="metadata" class="note"></div>';
  if(isIndex)html+=box(row[1],summary+plot);
  else {
    html+=box(row[1],summary)+stockLayout(plot,opt("year-bench","一年比较基准",benchOpts(),betaBenchmark),
@@ -176,6 +178,7 @@ async function security(ticket){
  html+=box(isIndex?"历史成分与权重":"财务披露",'<div class="controls">'+(isIndex?'<label>截至日期 <input id="member-date" type="date" min="2000-01-01" value="'+date(app.day)+'" max="'+date(app.day)+'"></label>':'')+'<button id="extra-data" class="quiet">'+(isIndex?'查询最近一期成分':'查看财报指标')+'</button></div><div id="extra-result"></div>',isIndex?"":financeLink(code));
  if(isIndex)html+=box("指数目录",'<div class="controls"><label>搜索 <input id="index-find" value="'+esc(indexFilter)+'" placeholder="代码、名称或类别"></label>'+opt("scope","范围",[["","全部目录"],["benchmark","基准 / 已核"],["equity","境内股票指数"],["industry","行业系列"],["review","范围待核"]],indexScope)+'</div><div id="listing"></div>');
  P.innerHTML=html;livePanel(P,code);wireInput("quick",kind,c=>navigate(pageName+"/"+c));bindRange("range",range,()=>{detailPage=0;route();});
+ const indexComparison=isIndex?bindIndexComparison({primary:code,state:indexSelection,name,exists:c=>byCode.get(c)?.[2]==="index",wireInput,day:app.day,current:()=>ticket===version,chart,retry:retryIn}):null;
  let history,comparisonVersion=0;
  const research=isIndex?null:stockResearch({row,day:app.day,current:()=>ticket===version,chart,range:()=>dayKey(history.firstVisible)});
  function updateStockComparison(){
@@ -225,7 +228,7 @@ async function security(ticket){
    });
  }
  if(isIndex){
- $("second").onchange=e=>{secondBench=e.target.value;redrawAt(route,"second");};const drawList=()=>{$("listing").innerHTML=indexDirectory();bindPager("catalog",drawList,d=>indPage+=d);};drawList();
+ const drawList=()=>{$("listing").innerHTML=indexDirectory();bindPager("catalog",drawList,d=>indPage+=d);};drawList();
  $("index-find").oninput=e=>{indexFilter=e.target.value;indPage=0;drawList();};$("scope").onchange=e=>{indexScope=e.target.value;indPage=0;drawList();};
  }
  try{
@@ -249,10 +252,7 @@ async function security(ticket){
  const csv=[["代码","名称","日期","开","高","低","收","百分比涨跌","成交量（手）","成交额（千元）"],...data.map(b=>[code,row[1],b.day,b.open,b.high,b.low,b.close,b.pct,b.volume,b.amount])].map(a=>a.map(v=>'"'+String(v??"").replaceAll('"','""')+'"').join(",")).join("\r\n");
  const url=URL.createObjectURL(new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download=code+"_"+data[0].day+"_"+data.at(-1).day+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
  if(!isIndex)return;
- const direct=data.map(b=>[dayKey(b.day),b.close]);let traces=[{name:row[1],data:direct}];
- if(isIndex&&secondBench&&secondBench!==code){
- try{const other=await series(secondBench,app.day);if(ticket!==version)return;const [a,b]=compare(direct,other.bars.map(b=>[dayKey(b.day),b.close]));if(a.length){traces=[{name:row[1],data:a},{name:name(secondBench),data:b}];$("sec-legend").innerHTML=legend(traces.map(t=>t.name))+note("两条曲线从首个共同交易日的 100 起算。");}else{$("sec-legend").innerHTML=note("比较指数在所选区间无共同报价，显示当前指数点位。");}}catch(e){if(ticket!==version)return;retryIn($("sec-legend"),e instanceof DataDateError?e:"比较指数暂不可用，显示当前指数点位。",route,"retry-comparison","重试指数比较");}
- }chart("sec-chart",traces);
+ await indexComparison.show(result,data);
  }catch(e){if(ticket===version){retryIn($("security-plot"),e,route,"retry-series","重新读取行情");$("bar-table").innerHTML=empty("日线读取未完成。");if(!isIndex){research.unavailable("行情尚未完整读取，请重试价格图。");$("stock-beta").innerHTML=empty("等待个股行情后计算 Beta。");retryIn($("stock-diagnosis"),e,route,"retry-diagnosis","重新读取行情");}}}
 }
 async function loadOutlookBenchmark(code,current,retry,research){

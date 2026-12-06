@@ -179,4 +179,14 @@ html{overflow-y:auto}
 .hist-zero{position:absolute;inset-block:0;border-left:1px dashed #334d48;pointer-events:none}
 .hist-axis{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin:5px 0 12px}
 @media(max-width:900px){.stock-grid .chart{height:280px}}
+.index-comparison{margin:14px 0 16px}.index-comparison .controls{margin-bottom:7px}
+.index-selected{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px}
+.index-chip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:5px;background:#f5f8f4;padding:4px 8px;font-size:12px}
+.index-chip small{font-size:10px}.index-remove{border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1.2;padding:2px 5px}
+.index-comparison .searchbox{max-width:580px}.index-comparison input:disabled{background:#f1f4ef}
+#index-select-note:empty{display:none}.index-legend{margin:12px 0 0;gap:8px 16px}.index-legend label{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.index-legend input{accent-color:var(--green)}.index-name i{display:inline-block;width:12px;height:3px;margin-right:6px;vertical-align:middle}
+#index-statistics .tbl{margin-top:10px}.index-method{margin:10px 0;font-size:12px;color:var(--muted)}.index-method summary{cursor:pointer;color:var(--green)}
+#security-plot:has(+ #sec-legend .index-legend) .chart{height:280px}
+@media(max-width:680px){.index-chip small{display:none}.index-comparison .entry{font-size:12px}#security-plot:has(+ #sec-legend .index-legend) .chart{height:230px}}
 @media(max-width:520px){.stock-tabs button{font-size:13px;padding:6px}.stock-grid .chart{height:240px}.research-readings{font-size:12px}.research-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
