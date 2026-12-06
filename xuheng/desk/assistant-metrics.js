@@ -17,6 +17,30 @@ function assistantStockData(raw) {
       latest ? latest.variance * 10000 : null, reason]]);
   }
   const prices = researchPrices(stock.filter(b => b.day >= p.listed && b.day <= p.last), p.calendar);
+  if (p.mode === "technicals" || p.mode === "technical_history") {
+    const readings=technicalSeries(prices.points);
+    const history=p.mode==="technical_history";
+    const active=p.active&&prices.end?.d===p.asOf&&(p.historical||
+      (Number.isFinite(p.quote?.close)&&Math.abs(p.quote.close-prices.end.close)<.005));
+    const one=i=>{
+      const point=prices.points[i],reading=readings[i],boll=reading?.boll;
+      // RSI/BOLL were computed on all preceding prices. Only state matching
+      // needs this short slice; absolute session IDs preserve suspension gaps.
+      const start=Math.max(0,i-SHORT_TERM_LOOKBACK);
+      const state=shortTermState(prices.points.slice(start,i+1),readings.slice(start,i+1));
+      const paused=!history&&Boolean(point)&&!active;
+      const trigger=paused?null:state.trigger;
+      const position=technicalPosition(reading,point?.adj);
+      const note=p.stockStatus==="denied"?"个股日线权限不足":!point?"没有有效成交收盘":
+        paused?"当期没有可核对的成交收盘，仅展示末次成交指标":
+        history||p.historical?"历史状态，仅使用该观测日及此前数据；可比价格以 price_anchor_day 为锚":"与个股研究页面同一截止日和算法";
+      return [p.asOf,point?.d,prices.end?.d,point?.close,point?.adj,i+1,
+        reading?.rsi,reading?.gain,reading?.loss,boll?.lower,boll?.middle,boll?.upper,percent(position.bandwidth),
+        paused?"paused":state.code,paused?"暂停":state.label,paused?note:state.reason,
+        trigger?.d,trigger?.rsi,trigger?.close,trigger?.boll?.lower,trigger?.boll?.upper,SHORT_TERM_LOOKBACK,note];
+    };
+    return JSON.stringify(history?prices.points.map((_,i)=>one(i)):[one(prices.points.length-1)]);
+  }
   if (!prices.end) return "[]";
   const {end} = prices;
   const profile = valuationProfile(prices, p.valuations, p.quote);
