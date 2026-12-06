@@ -4,7 +4,7 @@ import {RSI_PERIOD,BOLL_PERIOD,technicalSeries,technicalPosition} from "./stock-
 
 const $=id=>document.getElementById(id);
 const windows=[20,60,200], colors=["#176552","#b28c4a","#55769b","#a15341"];
-const options={tab:"value",averages:new Set(windows),multiple:"pe",boll:false,rsi:true};
+const options={tab:"value",averages:new Set(windows),multiple:"pe",boll:true,rsi:true};
 const tabs=[["value","历史估值位置"],["scenarios","一年收益情景"],["risk","回撤与市场联动"]];
 const ratio=v=>Number.isFinite(v)?pct(v*100):"—";
 const share=v=>Number.isFinite(v)?fmt(v*100,1)+"%":"—";
