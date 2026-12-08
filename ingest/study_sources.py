@@ -120,7 +120,11 @@ def fetch_industries(home, day):
     def fetch(item):
         code, name = item['index_code'], item['industry_name']
         path = folder / (code + '.gz')
-        if path.is_file() and sync.read(path)['through'] == day:
+        cached = sync.read(path) if path.is_file() else None
+        if cached and (cached.get('code') != code or not cached.get('bars') or
+                       cached.get('through') != max(r[0] for r in cached['bars']) or cached['through'] > day):
+            raise ValueError('已有行业行情版本无效 ' + code)
+        if cached and cached['through'] == day:
             return
         verify = issuer_bundle()
         for attempt in range(4):
@@ -139,17 +143,28 @@ def fetch_industries(home, day):
                     if session in bars or not close:
                         raise ValueError('申万行情日期重复或缺收盘')
                     bars[session] = [session, opening, close]
-                if not bars or max(bars) != day:
-                    raise ValueError(f'{name}行业日线尚未更新到 {day}')
-                sync.save(path, {'code': code, 'name': name, 'through': day, 'bars': [bars[d] for d in sorted(bars)]})
+                if not bars:
+                    raise ValueError(f'{name}行业接口未返回有效日线')
+                # A delayed or cached upstream response must not erase newer
+                # observations already published. Keep each source's real date.
+                merged = {r[0]: r for r in cached['bars']} if cached else {}
+                merged.update(bars)
+                through = max(merged)
+                sync.save(path, {'code': code, 'name': name, 'through': through,
+                                 'bars': [merged[d] for d in sorted(merged)]})
+                if through < day:
+                    print(f'行业数据延迟：{name}截至 {through}，行情库截至 {day}', flush=True)
                 return
             except (requests.RequestException, ValueError, KeyError):
                 if attempt == 3:
+                    if cached:
+                        print(f'行业接口暂不可用：保留{name}截至 {cached["through"]} 的已校验行情', flush=True)
+                        return
                     raise
                 time.sleep(2**attempt)
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(fetch, directory))
-    print('申万官方一级行业日线已校验 31/31', flush=True)
+    print('申万官方一级行业日线已校验 31/31，各行业保留实际截止日', flush=True)
 
 
 def issuer_bundle():
