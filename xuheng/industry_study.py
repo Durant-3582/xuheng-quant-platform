@@ -11,6 +11,23 @@ from .factor_studies import percentile, read, window
 LAUNCH = '20211213'  # SW2021 classification effective date
 
 
+def industry_cutoff(items, maximum):
+    """Latest actual shared quote date, independently of stock/filing freshness."""
+    if len(items) != 31 or len({item['code'] for item in items}) != 31:
+        raise ValueError('行业历史须包括 31 个独立的申万一级行业')
+    common = None
+    for item in items:
+        bars = item.get('bars', [])
+        dates = [r[0] for r in bars]
+        if (not dates or dates != sorted(set(dates)) or item.get('through') != dates[-1] or
+                dates[-1] > maximum or any(not math.isfinite(r[2]) or r[2] <= 0 for r in bars)):
+            raise ValueError('行业历史日期或收盘报价无效 ' + item['code'])
+        common = set(dates) if common is None else common.intersection(dates)
+    if not common:
+        raise ValueError('31 个行业没有可共同核对的报价日')
+    return max(common)
+
+
 @lru_cache(maxsize=2)
 def market_data(store, digest, cutoff, reader):
     items=read({'files':{'industries':digest}},'industries',reader)
@@ -137,11 +154,12 @@ def backtest(data,start,end,n,rate,timing):
 
 
 def industry_request(store,index,reader,settings):
-    data=market_data(store,index['files']['industries'],index['day'],reader)
+    cutoff=index.get('industryDay',index['day'])
+    data=market_data(store,index['files']['industries'],cutoff,reader)
     if settings['action']=='sectors':
-        return dict(rows=ranking(data),first=LAUNCH)
-    start,end=window(settings,index['day'])
+        return dict(rows=ranking(data),first=LAUNCH,cutoff=cutoff)
+    start,end=window(settings,cutoff)
     n,fee,timing=settings.get('top',5),settings.get('fee',10),settings.get('timing',True)
     if type(n)!=int or not 1<=n<=31 or type(fee) not in (int,float) or not 0<=fee<=100 or type(timing)!=bool:
         raise ValueError('请检查行业数（1–31）、单边费用（0–100 基点）和择时规则。')
-    return backtest(data,start,end,n,fee/10000,timing)
+    return {**backtest(data,start,end,n,fee/10000,timing), 'cutoff':cutoff}

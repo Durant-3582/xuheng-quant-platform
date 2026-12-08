@@ -16,8 +16,8 @@ ARTICLE_ID = re.compile(r"[0-9]{12,24}")
 STOCK_CODE = re.compile(r"(?<![0-9])[0-9]{6}(?![0-9])")
 TAG = re.compile(r"([01])\.([0-9]{6})")
 
-# Weighted indicators and cutoffs follow the reference news page. Each distinct
-# keyword counts once, including when the same text appears in title and summary.
+# Each distinct signal counts once. Longer phrases take priority so that a
+# relief event or a negated action is not scored as an isolated keyword.
 POSITIVE = {
     2.0: "利好 降准 降息 超预期 创新高", 1.5: "增持 回购 减税 涨停",
     1.2: "上涨 回暖 复苏 提振 中标 净流入 获批 新高",
@@ -33,6 +33,10 @@ NEGATIVE = {
 }
 WORDS = [(word, sign * weight) for groups, sign in ((POSITIVE, 1), (NEGATIVE, -1))
          for weight, group in groups.items() for word in group.split()]
+PHRASES = [('债务豁免',1.2), ('豁免债务',1.2), ('解除退市风险警示',1.5),
+           ('撤销退市风险警示',1.5), ('扭亏为盈',1.5)]
+SIGNALS = sorted(PHRASES + WORDS, key=lambda item:-len(item[0]))
+NEGATED = re.compile(r'(?:暂无|尚未|没有|未曾|不再|未能|不能|不会|否认|未|不)(?:[^，。！？；\n]{0,3})$')
 SECTOR_TERMS = {
     "农林牧渔": "农业 养殖 猪价 种业 饲料", "基础化工": "化工 化肥 农药 树脂 纯碱",
     "钢铁": "钢铁 钢材 铁矿石 螺纹钢", "有色金属": "有色 铜 铝 锂 黄金 稀土",
@@ -58,7 +62,21 @@ class NewsError(ValueError):
 
 
 def sentiment(text):
-    weights = [weight for word, weight in WORDS if word in text]
+    weights, occupied = [], []
+    for word, weight in SIGNALS:
+        present = False
+        for match in re.finditer(re.escape(word), text):
+            start, end = match.span()
+            if any(start < right and end > left for left, right in occupied):
+                continue
+            occupied.append((start,end))
+            # An announced absence is not evidence that the action occurred.
+            # Do not interpret "未来" or "不断" as negation.
+            prefix = text[max(0,start-8):start].replace('未来','').replace('不断','')
+            if not NEGATED.search(prefix):
+                present = True
+        if present:
+            weights.append(weight)
     return round(50 + 50 * sum(weights) / (sum(map(abs, weights)) + 1.5), 6)
 
 

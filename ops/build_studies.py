@@ -25,6 +25,7 @@ from xuheng.archive import Archive
 from xuheng.disclosed import annual_roe, latest, revisions
 from xuheng.packed_archive import PackedArchive, current_release, market_reader
 from xuheng.portfolio import opening_rules
+from xuheng.industry_study import industry_cutoff
 from xuheng.study_store import PRIVATE, MAX_BYTES, atomic, bucket, content, encode, security_id, valid
 from ingest.breadth import breadth_history
 
@@ -134,8 +135,7 @@ def build(store, home, out, previous=None, reader=''):
             put('panel/'+year, buf.getvalue())
         put('values/'+year, encode(valuations))
     industries = [sync.read(path) for path in sorted((home/'industries').glob('*.gz'))]
-    if len(industries)!=31 or any(x['through']!=day for x in industries):
-        raise ValueError('行业历史未齐备')
+    index['industryDay'] = industry_cutoff(industries, day)
     put('industries', encode(industries))
     index['breadthLatest']=breadth_history(store,previous,reader,put)
     index['sessions'] = len(signals)
@@ -143,6 +143,11 @@ def build(store, home, out, previous=None, reader=''):
 
 
 def restore(previous, reader, home, out):
+    if 'industries' in previous['files']:
+        industries = json.loads(gzip.decompress(content(previous,'industries',reader,out)))
+        industry_cutoff(industries, previous['day'])
+        for item in industries:
+            sync.save(home/'industries'/(item['code']+'.gz'), item)
     for key in previous['files']:
         if not key.startswith(('reports/','values/')):
             continue
@@ -191,7 +196,8 @@ def main():
                 previous=candidate
         if not valid(previous,store.day):
             raise ValueError('研究库版本与行情版本不兼容')
-        if previous['day']==store.day and 'breadth/state' in previous['files']:
+        if (previous['day']==store.day and 'breadth/state' in previous['files'] and
+                previous.get('industryDay',previous['day'])==store.day):
             atomic(args.pointer,json.dumps(previous,sort_keys=True,separators=(',',':')).encode())
             print('研究库与行情库交易日一致')
             return

@@ -279,4 +279,4 @@ def analyze(store,body):
         result=industry_request(store,index,reader,body)
     else:
         raise ValueError('研究操作无效。')
-    return {**result, 'cutoff':index['day']}
+    return {'cutoff':index['day'], **result}

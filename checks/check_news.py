@@ -17,7 +17,16 @@ store = SimpleNamespace(catalog={
 }, snapshot={"aliases": {"830001.BJ": "920001.BJ"}})
 directory = news.from_catalog(store)
 assert news.sentiment("天气晴朗") == 50
-assert news.sentiment("回购 回购") == news.sentiment("公司暂无回购计划") == 75
+assert news.sentiment("回购 回购") == 75
+assert news.sentiment("公司暂无回购计划") == news.sentiment("公司尚未获批") == 50
+assert news.sentiment("未被处罚") == 50
+assert news.sentiment("未来订单增长") > 50 and news.sentiment("订单不断增长") > 50
+assert news.sentiment("获重整投资人债务豁免4524.51万元") > 50
+assert news.sentiment("公司尚未获得债务豁免") == 50
+assert news.sentiment("撤销退市风险警示") > 50
+assert news.sentiment("退市风险尚未解除") < 50
+assert news.sentiment("股价创新高") == round(50 + 50*2/3.5,6)
+assert news.sentiment("公司暂无回购计划。另一家公司实施回购") == 75
 assert news.sentiment("下跌") < 47.5 and news.sentiment("获批") == news.sentiment("中标")
 assert news.mentions("000001.SH", ["90.BK0150", "1.000001"], directory) == []
 assert news.mentions("提及贵州茅台和830001", ["0.000001", "116.00001"], directory) == [

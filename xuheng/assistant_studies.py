@@ -39,7 +39,7 @@ def rotation(store, p, window, view):
                      实际估值首日=data["curve"][0][0], 实际估值末日=data["curve"][-1][0])
                 for label,(total,dd,cost) in zip(("行业轮动","可选行业等权"),data["summary"]) if data["curve"]]
     note = (f"申万一级行业，选择前 {count} 个，沪深300的200日均线择时{'开启' if timing else '关闭'}，"
-            f"每月调仓，单边 {fee:g} 基点，缺少估值的交易日 {len(data['missing'])} 个。")
+            f"每月调仓，单边 {fee:g} 基点，行业数据截至 {data['cutoff']}，缺少估值的交易日 {len(data['missing'])} 个。")
     return "行业轮动回测", rows, note
 
 
