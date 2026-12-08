@@ -13,6 +13,13 @@ class ServiceError(ValueError):
     pass
 
 
+class IncompleteResponse(ServiceError):
+    """A valid provider response that did not finish, without exposing its body."""
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__("DeepSeek 本次回答未完整生成。")
+
+
 def rpc_message(response, identifier):
     if "text/event-stream" in response.headers.get("Content-Type", ""):
         parts = []
@@ -100,7 +107,7 @@ class TushareMCP:
 
 def deepseek(key, messages, tools=(), choice="auto"):
     payload = {"model": MODEL, "messages": messages, "thinking": {"type": "disabled"},
-               "max_tokens": 4000, "stream": False, "tool_choice": choice}
+               "max_tokens": 4000, "stream": False}
     if tools:
         payload.update(tools=tools, tool_choice=choice)
     try:
@@ -116,6 +123,8 @@ def deepseek(key, messages, tools=(), choice="auto"):
             if response.status_code != 200:
                 raise ServiceError("DeepSeek 本次请求未成功（HTTP %d）。" % response.status_code)
             result = response.json()["choices"][0]
+            if result.get("finish_reason") in ("length", "aborted", "insufficient_system_resource"):
+                raise IncompleteResponse(result["finish_reason"])
             if result.get("finish_reason") not in ("stop", "tool_calls"):
                 raise ServiceError("DeepSeek 的回答未完成，请缩短问题后重试。")
             return result["message"]

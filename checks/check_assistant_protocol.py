@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from xuheng.assistant import ProtocolError, model_message, protocol_text, request_answer, visible_turn
-from xuheng.assistant_clients import ServiceError, deepseek
+from xuheng.assistant import ProtocolError, model_message, protocol_text, request_answer, visible_turn, synthesis_evidence, synthesize_answer
+from xuheng.assistant_clients import IncompleteResponse, ServiceError, deepseek
 from xuheng.assistant_tools import TOOLS, execute
 from xuheng.assistant_web import DeepSeekWeb
 
@@ -106,14 +106,17 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual((run.call_count, len(evidence)), (11, 11))
         self.assertTrue(all(item.args[1] for item in model.call_args_list))
 
-    def test_final_synthesis_keeps_definitions_and_explicitly_uses_none(self):
+    def test_final_synthesis_uses_executed_data_without_tool_transcript(self):
         choices = []
         def model(messages, tools, choice):
             choices.append(choice)
-            self.assertEqual(tools, TOOLS)
             if choice == "none":
-                self.assertIn("尚未查证", messages[0]["content"])
+                self.assertFalse(tools)
+                self.assertEqual([m["role"] for m in messages], ["system", "user"])
+                data = json.loads(messages[1]["content"])
+                self.assertEqual(data["已执行查询的资料"][0]["rows"], [{"值": 1}])
                 return {"content": "已有资料的结论。"}
+            self.assertEqual(tools, TOOLS)
             return {"tool_calls": [call()]}
         with patch("xuheng.assistant.execute", return_value=record()) as run:
             self.assertEqual(request_answer("分析", [], STORE, None, model)[0], "已有资料的结论。")
@@ -138,11 +141,96 @@ class ProtocolTests(unittest.TestCase):
                 run.assert_not_called()
 
     def test_recovery_failure_retains_completed_evidence(self):
-        model = Mock(side_effect=[{"tool_calls": [call()]}, *[{"content": DSML}] * 3])
+        model = Mock(side_effect=[{"tool_calls": [call()]}, *[{"content": DSML}] * 5])
         with patch("xuheng.assistant.execute", return_value=record()):
             answer, evidence = request_answer("分析", [], STORE, None, model)
-        self.assertIn("未能生成", answer)
+        self.assertIn("未生成完整回答", answer)
         self.assertNotIn("DSML", answer)
+        self.assertEqual(len(evidence), 1)
+
+    def test_dec8_existing_evidence_recovers_after_three_rejections(self):
+        for bad in ({"content": DSML}, {"content": ""}, {"tool_calls": [call(args=[1])]}):
+            model = Mock(side_effect=[{"tool_calls": [call()]}, *[bad] * 3,
+                                      {"content": "已核对资料，下面比较三只股票。"}])
+            with patch("xuheng.assistant.execute", return_value=record()) as run:
+                answer, evidence = request_answer("从全 A 股推荐 3 只股票", [], STORE, None, model)
+            self.assertIn("比较三只", answer)
+            self.assertEqual((run.call_count, len(evidence)), (1, 1))
+            prompt, tools, choice = model.call_args.args
+            self.assertEqual((tools, choice), ((), "none"))
+            self.assertNotIn(DSML, str(prompt))
+            self.assertNotIn("tool_calls", str(prompt))
+            self.assertEqual(json.loads(prompt[1]["content"])["当前问题"], "从全 A 股推荐 3 只股票")
+
+    def test_truncated_response_rebuilds_answer_from_evidence(self):
+        model = Mock(side_effect=[{"tool_calls": [call()]}, IncompleteResponse("length"),
+                                 {"content": "核对后的完整结论。"}])
+        with patch("xuheng.assistant.execute", return_value=record()) as run:
+            answer, evidence = request_answer("推荐股票", [], STORE, None, model)
+        self.assertEqual(answer, "核对后的完整结论。")
+        self.assertEqual((run.call_count, len(evidence)), (1, 1))
+
+    def test_twenty_nine_sources_survive_clean_recovery(self):
+        planned = [call(args={"tables": ["securities"], "sql": f"SELECT {i}"}, identifier=f"source-{i}")
+                   for i in range(29)]
+        records = [record([{"股票": str(i), "日期": "20261208", "市盈率（倍）": 12 + i}]) for i in range(29)]
+        model = Mock(side_effect=[{"tool_calls": planned}, *[{"content": DSML}] * 3, {"content": "推荐及比较完成。"}])
+        with patch("xuheng.assistant.execute", side_effect=records):
+            answer, evidence = request_answer("从沪深北推荐三只股票并选一只", [], STORE, None, model)
+        self.assertEqual(evidence, records)
+        data = json.loads(model.call_args.args[0][1]["content"])["已执行查询的资料"]
+        self.assertEqual([x["rows"] for x in data], [x["rows"] for x in records])
+        self.assertEqual(answer, "推荐及比较完成。")
+
+    def test_synthesis_account_error_preserves_data_without_retries(self):
+        model = Mock(side_effect=ServiceError("DeepSeek API 账户余额不足。"))
+        answer, evidence = synthesize_answer("问题", [], [record()], model, STORE.day, float("inf"))
+        self.assertIn("余额不足", answer)
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(model.call_count, 1)
+
+    def test_recovery_never_executes_new_calls_and_can_retry_empty_answer(self):
+        model = Mock(side_effect=[{"tool_calls": [call()]}, *[{"content": DSML}] * 3,
+                                 {"tool_calls": [call(args={"sql": "SELECT unexecuted"})]},
+                                 {"content": "依据已有资料回答。"}])
+        with patch("xuheng.assistant.execute", return_value=record()) as run:
+            answer, evidence = request_answer("推荐股票", [], STORE, None, model)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(answer, "依据已有资料回答。")
+        self.assertNotIn("unexecuted", str(evidence))
+        self.assertNotIn("unexecuted", str(model.call_args.args[0]))
+
+    def test_recovery_logs_only_metadata(self):
+        secret = "private-body-and-credential"
+        model = Mock(side_effect=[{"tool_calls": [call()]}, *[{"content": DSML + secret}] * 3,
+                                 {"content": "完成。"}])
+        with patch("xuheng.assistant.execute", return_value=record()), self.assertLogs("xuheng.assistant", "INFO") as logs:
+            request_answer(secret, [], STORE, None, model)
+        text = " ".join(logs.output)
+        self.assertIn("reason=protocol_text", text)
+        self.assertIn("assistant_synthesis_ok", text)
+        self.assertNotIn(secret, text)
+        self.assertNotIn("SELECT", text)
+
+    def test_evidence_compaction_keeps_dates_units_and_coverage(self):
+        evidence = [record([{"股票": str(i), "日期": "20261208", "ROE（%）": i, "正文": "甲" * 150}
+                           for i in range(100)]), record([])]
+        original = deepcopy(evidence)
+        compact = synthesis_evidence(evidence, budget=6000)
+        self.assertEqual(evidence, original)
+        self.assertEqual(compact[0]["scope"], evidence[0]["scope"])
+        self.assertEqual(compact[0]["total_rows"], 100)
+        self.assertLess(compact[0]["shown_rows"], 100)
+        self.assertIn("摘要范围", compact[0])
+        self.assertEqual(compact[0]["rows"][0], evidence[0]["rows"][0])
+        self.assertEqual(compact[1]["shown_rows"], 0)
+
+    def test_recovery_does_not_start_after_deadline(self):
+        model = Mock()
+        with patch("xuheng.assistant.time.monotonic", return_value=301):
+            answer, evidence = synthesize_answer("问题", [], [record()], model, STORE.day, 300)
+        model.assert_not_called()
+        self.assertIn("未生成完整回答", answer)
         self.assertEqual(len(evidence), 1)
 
     def test_native_calls_with_leaked_comment_execute_without_replaying_comment(self):
@@ -208,6 +296,31 @@ def response(data, status=200):
 
 
 class WebAndClientTests(unittest.TestCase):
+    def test_plain_synthesis_payload_has_no_tool_schema_or_tool_choice(self):
+        with patch("xuheng.assistant_clients.requests.post", return_value=response({"choices": [
+                {"finish_reason": "stop", "message": {"content": "回答"}}]})) as post:
+            deepseek("test-only", PROMPT, (), "none")
+        payload = post.call_args.kwargs["json"]
+        self.assertNotIn("tools", payload)
+        self.assertNotIn("tool_choice", payload)
+
+    def test_incomplete_output_has_reason_without_leaking_provider_body(self):
+        for reason in ("length", "aborted", "insufficient_system_resource"):
+            with patch("xuheng.assistant_clients.requests.post", return_value=response({"choices": [
+                    {"finish_reason": reason, "message": {"content": "secret-body"}}]})):
+                with self.assertRaises(IncompleteResponse) as caught:
+                    deepseek("test-only", PROMPT)
+            self.assertEqual(caught.exception.reason, reason)
+            self.assertNotIn("secret-body", str(caught.exception))
+
+    def test_account_errors_do_not_spend_on_retries(self):
+        for status in (401, 402, 403, 429):
+            with patch("xuheng.assistant_clients.requests.post", return_value=response({}, status)) as post:
+                with self.assertRaises(ServiceError):
+                    request_answer("推荐股票", [], STORE, None,
+                                   lambda m, t, c: deepseek("test-only", m, t, c))
+            self.assertEqual(post.call_count, 1)
+
     def test_chat_payload_retains_tools_with_none(self):
         with patch("xuheng.assistant_clients.requests.post", return_value=response({"choices": [
                 {"finish_reason": "stop", "message": {"content": "回答"}}]})) as post:
