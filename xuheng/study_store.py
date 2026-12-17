@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PRIVATE = ROOT / '.private/studies'
 POINTER = 'https://raw.githubusercontent.com/Durant-3582/xuheng-quant-platform/study-data/release.json'
 MAX_BYTES = 16 * 1024**2
+BUCKET_COUNT = 32
 lock = threading.Lock()
 _checked = {}
 
@@ -39,6 +40,23 @@ def valid(index, day):
             isinstance(index.get('day'), str) and re.fullmatch(r'20\d{6}', index['day']) and index['day'] <= day and
             isinstance(index.get('files'), dict) and bool(index['files']) and
             all(isinstance(h,str) and re.fullmatch('[0-9a-f]{64}', h) for h in index['files'].values()))
+
+
+def valuation_key(shard):
+    return 'valuation/' + str(shard)
+
+
+def has_valuations(index):
+    return all(valuation_key(n) in index['files'] for n in range(BUCKET_COUNT))
+
+
+def can_replace(old, newer):
+    """A stale CDN response must not undo a same-day repair."""
+    if newer['day'] != old['day']:
+        return newer['day'] > old['day']
+    if old.get('industryMissing') == [] and newer.get('industryMissing') != []:
+        return False
+    return not has_valuations(old) or has_valuations(newer)
 
 
 def edition(store, refresh=True):
@@ -64,7 +82,7 @@ def edition(store, refresh=True):
             response = requests.get(POINTER, timeout=(3, 6))
             response.raise_for_status()
             newer = response.json()
-            if valid(newer, store.day) and newer['day'] >= old['day']:
+            if valid(newer, store.day) and can_replace(old, newer):
                 old = newer
         except (ValueError, requests.RequestException):
             pass
@@ -109,7 +127,7 @@ def content(index, key, reader='', directory=None):
 
 
 def bucket(code):
-    return hashlib.sha256(code.encode()).digest()[0] % 32
+    return hashlib.sha256(code.encode()).digest()[0] % BUCKET_COUNT
 
 
 def security_id(code):

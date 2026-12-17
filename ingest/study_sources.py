@@ -111,7 +111,7 @@ def fetch_financials(snapshot, home, day, workers):
                 print(f'全市场财报 {n}/{len(groups)} 批', flush=True)
 
 
-def fetch_industries(home, day):
+def fetch_industries(home, day, *, recheck=False):
     # The publisher sends its leaf certificate without the intermediate CA.
     directory = sync.api('index_classify', {'src': 'SW2021', 'level': 'L1'}, 'index_code,industry_name')
     if len(directory) != 31 or len({r['index_code'] for r in directory}) != 31:
@@ -124,7 +124,7 @@ def fetch_industries(home, day):
         if cached and (cached.get('code') != code or not cached.get('bars') or
                        cached.get('through') != max(r[0] for r in cached['bars']) or cached['through'] > day):
             raise ValueError('已有行业行情版本无效 ' + code)
-        if cached and cached['through'] == day:
+        if cached and cached['through'] == day and not recheck:
             return
         verify = issuer_bundle()
         for attempt in range(4):
@@ -148,9 +148,16 @@ def fetch_industries(home, day):
                 # A delayed or cached upstream response must not erase newer
                 # observations already published. Keep each source's real date.
                 merged = {r[0]: r for r in cached['bars']} if cached else {}
+                official = {d for d in bars if bars[d][1]}
+                # Never discard a verified open when the issuer returns only a close.
+                for session in bars.keys() & merged.keys():
+                    if not bars[session][1] and merged[session][2] == bars[session][2]:
+                        bars[session][1] = merged[session][1]
+                supplement = sorted(set((cached or {}).get('swDaily', [])) - official)
                 merged.update(bars)
                 through = max(merged)
                 sync.save(path, {'code': code, 'name': name, 'through': through,
+                                 **({'swDaily': supplement} if supplement else {}),
                                  'bars': [merged[d] for d in sorted(merged)]})
                 if through < day:
                     print(f'行业数据延迟：{name}截至 {through}，行情库截至 {day}', flush=True)
@@ -165,6 +172,55 @@ def fetch_industries(home, day):
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(fetch, directory))
     print('申万官方一级行业日线已校验 31/31，各行业保留实际截止日', flush=True)
+
+
+def supplement_industries(items, sessions):
+    """Fill only missing SW2021 sessions with matched Tushare sw_daily observations."""
+    by_code = {item['code']: {row[0]: row for row in item['bars']} for item in items}
+    if len(items) != 31 or len(by_code) != 31:
+        raise ValueError('补录需要 31 个不同的申万一级行业')
+    extra = {item['code']: set(item.get('swDaily', [])) for item in items}
+    gaps = {}
+    for day in sessions:
+        missing = {code for code, bars in by_code.items() if day not in bars or not bars[day][1]}
+        if missing:
+            gaps[day] = missing
+    for day in sorted(gaps, reverse=True):
+        try:
+            rows = sync.api('sw_daily', {'trade_date':day}, 'ts_code,trade_date,open,close')
+            matches = {}
+            for row in rows:
+                code = row['ts_code']
+                if code not in by_code:
+                    continue  # sw_daily also contains level 2 and 3 indices
+                op = sync.number(row['open'], positive=True)
+                cl = sync.number(row['close'], positive=True)
+                if row['trade_date'] != day or code in matches or not op or not cl:
+                    raise ValueError('日期、代码或价格无效')
+                known = by_code[code].get(day)
+                if known and (known[2] != cl or (known[1] and known[1] != op)):
+                    raise ValueError('与已有报价不符')
+                matches[code] = [day, op, cl]
+            if not gaps[day].issubset(matches):
+                continue
+        except (ValueError, KeyError, TypeError):
+            print('未通过申万补录核验', day, flush=True)
+            continue
+        except (sync.Denied, RuntimeError, requests.RequestException):
+            print('申万补录接口暂不可用，保留已核验行情，下次更新重试', flush=True)
+            break
+        # Commit the day only after all missing industries pass validation.
+        for code in gaps.pop(day):
+            by_code[code][day] = matches[code]
+            extra[code].add(day)
+    for item in items:
+        code = item['code']
+        bars = by_code[code]
+        item['bars'] = [bars[d] for d in sorted(bars)]
+        item['through'] = item['bars'][-1][0]
+        if extra[code]:
+            item['swDaily'] = sorted(extra[code])
+    return sorted(gaps)
 
 
 def issuer_bundle():

@@ -18,16 +18,50 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'ingest'))
 import download
 import sync
-from study_sources import FIN_FORMAT, fetch_financials, fetch_industries, fetch_valuations
+from study_sources import FIN_FORMAT, fetch_financials, fetch_industries, fetch_valuations, supplement_industries
 from ops.publish_after_close import writer_environment
 from ops.upload_private import ORIGIN, Publisher, WRITE_ENV
 from xuheng.archive import Archive
 from xuheng.disclosed import annual_roe, latest, revisions
 from xuheng.packed_archive import PackedArchive, current_release, market_reader
 from xuheng.portfolio import opening_rules
-from xuheng.industry_study import industry_cutoff
-from xuheng.study_store import PRIVATE, MAX_BYTES, atomic, bucket, content, encode, security_id, valid
+from xuheng.industry_study import LAUNCH, industry_cutoff
+from xuheng.study_store import (BUCKET_COUNT, PRIVATE, MAX_BYTES, atomic, bucket, content, encode,
+                                has_valuations, security_id, valid, valuation_key)
 from ingest.breadth import breadth_history
+
+
+def collect_valuations(histories, valuations):
+    for day, market in sorted(valuations.items()):
+        for code, (pb, pe, _) in market.items():
+            histories[code].append([day, pe, pb])
+
+
+def publish_valuations(histories, put):
+    # Retain raw codes. Apply the active release's aliases at read time.
+    shards = [{} for _ in range(BUCKET_COUNT)]
+    for code in sorted(histories):
+        shards[bucket(code)][code] = histories[code]
+    for number, shard in enumerate(shards):
+        put(valuation_key(number), encode(shard))
+
+
+def publish_industries(index, industries, sessions, put):
+    day = index['day']
+    industry_cutoff(industries, day)
+    expected = [d for d in sessions if LAUNCH <= d <= day]
+    index['industryMissing'] = supplement_industries(industries, expected)
+    index['industryDay'] = industry_cutoff(industries, day)
+    index['industrySupplement'] = len({d for item in industries for d in item.get('swDaily', [])})
+    if index['industryMissing']:
+        print('申万日线待复查', index['industryMissing'], flush=True)
+    put('industries', encode(industries))
+
+
+def research_current(index, day):
+    return (index['day'] == day and {'breadth/state', 'industries'} <= index['files'].keys() and
+            index.get('industryDay') == day and index.get('industryMissing') == [] and
+            has_valuations(index))
 
 
 def build(store, home, out, previous=None, reader=''):
@@ -95,6 +129,7 @@ def build(store, home, out, previous=None, reader=''):
     put('current', encode(current))
     put('quality', encode(quality))
     aliases = store.snapshot.get('aliases', {})
+    histories = defaultdict(list)
     for year, key in sorted(store.months['years'].items()):
         months, arrays, valuations = [], {}, {}
         for p in store.json(key):
@@ -134,9 +169,11 @@ def build(store, home, out, previous=None, reader=''):
             np.savez_compressed(buf, **arrays)
             put('panel/'+year, buf.getvalue())
         put('values/'+year, encode(valuations))
+        collect_valuations(histories, valuations)
+    publish_valuations(histories, put)
+    del histories
     industries = [sync.read(path) for path in sorted((home/'industries').glob('*.gz'))]
-    index['industryDay'] = industry_cutoff(industries, day)
-    put('industries', encode(industries))
+    publish_industries(index, industries, store.daily['dates'], put)
     index['breadthLatest']=breadth_history(store,previous,reader,put)
     index['sessions'] = len(signals)
     return index
@@ -196,15 +233,14 @@ def main():
                 previous=candidate
         if not valid(previous,store.day):
             raise ValueError('研究库版本与行情版本不兼容')
-        if (previous['day']==store.day and 'breadth/state' in previous['files'] and
-                previous.get('industryDay',previous['day'])==store.day):
+        if research_current(previous, store.day):
             atomic(args.pointer,json.dumps(previous,sort_keys=True,separators=(',',':')).encode())
             print('研究库与行情库交易日一致')
             return
         restore(previous,reader,home,out)
         fetch_financials(store.snapshot,home,store.day,4)
         fetch_valuations(store,home,3)
-        fetch_industries(home,store.day)
+        fetch_industries(home,store.day,recheck=previous.get('industryMissing') != [])
     else:
         store=Archive(ROOT/'.private/database')
     index=build(store,home,out,previous,reader)

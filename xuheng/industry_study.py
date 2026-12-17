@@ -157,7 +157,9 @@ def industry_request(store,index,reader,settings):
     cutoff=index.get('industryDay',index['day'])
     data=market_data(store,index['files']['industries'],cutoff,reader)
     if settings['action']=='sectors':
-        return dict(rows=ranking(data),first=LAUNCH,cutoff=cutoff)
+        return dict(rows=ranking(data),first=LAUNCH,cutoff=cutoff,
+                    supplementSessions=index.get('industrySupplement', 0),
+                    incompleteSessions=[d for d in index.get('industryMissing', []) if d <= cutoff])
     start,end=window(settings,cutoff)
     n,fee,timing=settings.get('top',5),settings.get('fee',10),settings.get('timing',True)
     if type(n)!=int or not 1<=n<=31 or type(fee) not in (int,float) or not 0<=fee<=100 or type(timing)!=bool:

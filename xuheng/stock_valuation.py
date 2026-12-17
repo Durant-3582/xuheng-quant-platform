@@ -11,7 +11,7 @@ import sqlite3
 import tempfile
 import threading
 
-from .study_store import content, edition
+from .study_store import bucket, content, edition, valuation_key
 
 
 _workers = ThreadPoolExecutor(max_workers=3, thread_name_prefix="stock-valuations")
@@ -57,6 +57,23 @@ def history(files, reader, folder, symbols, start, end):
     return [r for f in pending for r in f.result() if start <= r[0] <= end]
 
 
+def indexed_history(index, reader, symbols, start, end):
+    # At most one read per distinct shard, including previous Beijing codes.
+    keys = {symbol: valuation_key(bucket(symbol)) for symbol in symbols}
+    if not all(key in index['files'] for key in keys.values()):
+        return None  # Old editions contain annual files only.
+    shards = {}
+    merged = {}
+    for symbol, key in keys.items():
+        if key not in shards:
+            raw = content(index, key, reader)
+            shards[key] = json.loads(gzip.decompress(raw))
+        for row in shards[key].get(symbol, ()):
+            if start <= row[0] <= end:
+                merged[row[0]] = row
+    return [merged[d] for d in sorted(merged)]
+
+
 def valuation_history(store, code):
     if store.manifest.get("sample"):
         return dict(day=store.day, edition=None, rows=[])
@@ -64,9 +81,12 @@ def valuation_history(store, code):
     security = store.catalog[code]
     start = max(security[6] or "20000101", "20211115" if code.endswith(".BJ") else "20000101")
     end = min(security[7] or store.day, index["day"])
-    files = tuple(sorted((k, v) for k, v in index["files"].items()
-                         if k.startswith("values/") and start[:4] <= k.split("/")[1] <= end[:4]))
     aliases = tuple(sorted(c for c, target in store.snapshot.get("aliases", {}).items() if c != code and target == code))
     reader = getattr(store, "service", "")
+    rows = indexed_history(index, reader, (*aliases, code), start, end)
+    if rows is not None:
+        return dict(day=store.day, edition=index["day"], rows=rows)
+    files = tuple(sorted((k, v) for k, v in index["files"].items()
+                         if k.startswith("values/") and start[:4] <= k.split("/")[1] <= end[:4]))
     folder = Path(tempfile.gettempdir()) / "xuheng-stock-values-v1" if reader else store.root / ".stock-values-v1"
     return dict(day=store.day, edition=index["day"], rows=history(files, reader, folder, (*aliases, code), start, end))

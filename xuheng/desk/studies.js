@@ -232,7 +232,9 @@ export function rotationPage(env) {
     const res=await makeRequest(env,{action:"sectors"});
     if(!env.current())return;
     rot.from||="20220101";rot.to||=res.cutoff;
-    root.innerHTML=box("价格位置与行业动量",cutoffNote(res,env)+'<div class="study-plot" id="sector-plot"></div>'+
+    const source=res.supplementSessions?note("其中 "+res.supplementSessions+" 个交易日的缺失报价由 Tushare 申万行业日线补录。"):"";
+    const gaps=res.incompleteSessions?.length?'<details><summary>仍有 '+res.incompleteSessions.length+' 个交易日的行业报价不全，可能影响排名与回测</summary>'+note(res.incompleteSessions.map(date).join("、"))+'</details>':"";
+    root.innerHTML=box("价格位置与行业动量",cutoffNote(res,env)+source+gaps+'<div class="study-plot" id="sector-plot"></div>'+
       note("横轴为收盘指数在自身近 1,260 个交易日的价格分位（至少 252 个观测）；纵轴为 12−1 月动量在本期行业中的百分位。动量从 12 个月前月末计至上月末。"))+
       box("行业动量排名",'<details id="sector-list"><summary>查看 '+res.rows.length+' 个行业</summary>'+table(["排名","行业","12−1 月动量","历史价格分位","动量分位","价格样本天数"],
         res.rows.map(([c,n,m,position,p,days],i)=>[m==null?"—":i+1,esc(n),signed(m),position==null?"—":fmt(position)+"%",p==null?"—":fmt(p)+"%",days]))+'</details>')+
