@@ -142,6 +142,19 @@ class Windows(unittest.TestCase):
             no_units=text.replace("%","")
             self.assertEqual(reconcile(no_units,[self.item]),(no_units,[]))
 
+    def test_simulation_period_from_site_only(self):
+        data = [{"source":"序衡站内研究库","scope":"行情库 20261218 · stock_study",
+                 "rows":[{"symbol":"688489.SH","name":"三未信安","day":"20261218","sim_win_pct":50.74999999999999},
+                         {"symbol":"002268.SZ","name":"电科网安","day":"20261218","sim_win_pct":49.8}]}]
+        text = "三未信安和电科网安近 20 日涨幅较高，站内模拟的 20 日持有胜率仅为 50.75% 和 49.8%，接近随机。"
+        corrected, checks = reconcile(text,data)
+        self.assertEqual(corrected,text.replace("站内模拟的 20 日持有胜率","站内一年模拟盈利占比"))
+        self.assertEqual(len(checks),2)
+        for keep in (corrected,text.replace("站内","自行"),text.replace("49.8%","48.8%"),
+                     text.replace("20 日持有","252 个交易日持有"),text.replace("站内","回测中")):
+            self.assertEqual(reconcile(keep,data),(keep,[]))
+        self.assertEqual(reconcile(text,[]),(text,[]))
+
     def test_growth_chain_and_suspensions(self):
         bars=[[f"202601{i:02}",0,0,0,101,100,0,1,0] for i in range(1,22)]
         self.assertAlmostEqual(growth20(bars,"20260121"),(1.01**20-1)*100,places=5)
@@ -249,6 +262,10 @@ class Market(unittest.TestCase):
         self.assertTrue(all(c.args[2]=="auto" for c in model.call_args_list))
 
     def test_sql_projection_parity_and_filtering(self):
+        sim=query_site(self.store,None,dict(tables=["stock_study"],symbols=["贵州茅台"],
+                 sql="SELECT sim_win_pct,return_20d_pct FROM stock_study"))
+        self.assertIn("252 个交易日",sim["note"])
+        self.assertIn("近20日实际涨幅",sim["note"])
         def run(sql):
             return query_site(self.store,None,dict(tables=["stock_study"],symbols=["贵州茅台"],sql=sql))["rows"][0]
         full=run("SELECT * FROM stock_study")

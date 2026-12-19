@@ -163,11 +163,49 @@ def order_conflict(answer, evidence):
     return ""
 
 
+_SITE_SIM = re.compile(r"(?:站内|本站|网站|平台|个股研究)(?:的)?(?:模拟|预测)(?:的)?\s*"
+                       r"(?:近|未来)?\s*(?:\d+|二十|六十)\s*(?:个?交易)?[日天]\s*(?:持有|持仓|模拟)?"
+                       r"(?:胜率|盈利占比|盈利概率)(?=[仅约分别为是达：:、\s\d])")
+
+
+def _simulation_period(answer, evidence):
+    """Only relabel explicitly attributed figures that match a disclosed site simulation."""
+    if not _SITE_SIM.search(answer):
+        return answer, []
+    rows = [r for item in evidence if item.get("source") == "序衡站内研究库"
+            and "stock_study" in item.get("scope","")
+            for r in item.get("rows",[]) if r.get("symbol") and r.get("day")
+            and isinstance(r.get("sim_win_pct"),(float,int))
+            and (r["symbol"][:6] in answer or (r.get("name") and r["name"] in answer))]
+    checks = []
+    def relabel(m):
+        if "252" in m[0]:
+            return m[0]
+        tail = re.match(r"[仅约分别为是达：:\s*]*([\d.]+)\s*[%％](?:(?:\s*(?:和|、|与|及)\s*)[\d.]+\s*[%％])*",
+                        answer[m.end():])
+        if not tail:
+            return m[0]
+        matched = []
+        for num in re.findall(r"\d+(?:\.\d+)?(?=\s*[%％])",tail[0]):
+            tol = .5*10**(-len(num.partition(".")[2])) + 1e-6
+            candidates = [r for r in rows if abs(r["sim_win_pct"]-float(num)) <= tol]
+            if len(candidates) != 1:
+                return m[0]
+            matched.append(candidates[0])
+        if not matched:
+            return m[0]
+        for row in matched:
+            checks.append(dict(证券代码=row["symbol"],截止日=row["day"],核对项目="一年模拟盈利占比（%）",依据值=row["sim_win_pct"]))
+        return "站内一年模拟盈利占比"
+    return _SITE_SIM.sub(relabel,answer), checks
+
+
 def reconcile(answer, evidence):
     """Check direct percentage claims, including an implicit horizon in a list.
     Correct an unambiguous window swap only. Never rewrite opinions or forecasts.
     """
     from collections import defaultdict
+    answer, checks = _simulation_period(answer, evidence)
     records = defaultdict(dict)
     aliases = {}
     for item in evidence:
@@ -183,7 +221,7 @@ def reconcile(answer, evidence):
                     aliases["".join(row["证券名称"].split())] = code
                 records[code].update({60:row[MOM],20:row.get(RET,records[code].get(20)),"date":day})
     if not records:
-        return answer, []
+        return answer, checks
     for item in evidence:
         if item.get("source")!="序衡站内研究库" or "stock_study" not in item.get("scope",""):
             continue
@@ -193,14 +231,14 @@ def reconcile(answer, evidence):
                 a[20]=r.get("return_20d_pct")
     aliases = {s:c for s,c in aliases.items() if all(isinstance(records[c].get(w),(float,int)) for w in (20,60))}
     if not aliases:
-        return answer, []
+        return answer, checks
     names = re.compile("|".join(map(re.escape, sorted(aliases,key=len,reverse=True))))
     horizon = re.compile(r"(?<![\d.])(20|60)\s*(?:个?交易)?[天日](?!\s*(?:均线|年化|波动|换手|回撤|胜率|排名|分位))")
     pct = re.compile(r"([+＋−-]?\d+(?:\.\d+)?)\s*[%％]")
     number = re.compile(r"[\s*]*([+＋−-]?\d+(?:\.\d+)?)[\s*]*")
     def percentage(cell, label):
         return pct.search(cell) or (number.fullmatch(cell) if re.search("[%％]",label) else None)
-    checks, edits = [], []
+    edits = []
     def verify(match,code,window,offset):
         n = match[1].replace("＋","+").replace("−","-")
         v = float(n)

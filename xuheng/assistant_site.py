@@ -345,6 +345,15 @@ def query_site(store,client,p):
     if {"stock_beta","stock_study","beta_history"}.intersection(names):
         scope+=" · 基准 "+inputs.benchmark[1]+" "+inputs.benchmark[0]
     notes=list(dict.fromkeys(inputs.notes))
+    fields = inputs.columns.get("stock_study",set())
+    if any(f.startswith("sim_") for f in fields):
+        notes.append("个股研究中 sim_ 开头的指标均为未来一年（252 个交易日）的模拟结果。"
+                     "sim_win_pct 表示 2000 条路径中期末收益为正的比例，sim_median_pct 表示一年收益中位数。")
+    if fields.intersection({"return_20d_pct","relative_20d_pp","relative_rating","volatility_1y_pct","drawdown_1y_pct"}):
+        notes.append("return_20d_pct 和 relative_20d_pp 分别为近20日实际涨幅和相对收益差（百分点）。"
+                     "relative_rating 评价未来一年相对表现，volatility_1y_pct 和 drawdown_1y_pct 为近一年年化波动率和最大回撤。")
+    if "volatility" in inputs.columns.get("factor_values",set()):
+        notes.append("factor_values.volatility 由最近20个有效交易日收益计算并年化。")
     if more: notes.append("结果还有后续行。需要全体统计时请在 SQL 内聚合，查看明细可用 ORDER BY 与 LIMIT/OFFSET。")
     notes.append("查询语句："+p["sql"])
     return evidence("序衡站内研究库","只读联查",scope,rows," · ".join(notes))
