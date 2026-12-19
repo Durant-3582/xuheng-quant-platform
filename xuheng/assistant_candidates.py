@@ -6,6 +6,8 @@ from .assistant_tools import stock_selection, FACTOR_LABELS
 
 MOM = FACTOR_LABELS["mom"]
 RET = "20 日涨幅（%）"
+VOL = FACTOR_LABELS["vol"]
+WEEK = "5 日涨幅（%）"
 PREFILL = re.compile("推荐|挑|筛|选|找|哪[些几]|给[我出].*[只个]")
 EXPLICIT = re.compile(r"\d{4}[-年/.]|\d{8}|\d{6}(?!\d)|上周|昨天|昨日|上月|去年|历史|回测|复盘|过去|截至|当时|行业|板块|港股|美股|指数|ETF|基金|不[用要看按选]动量|排除动量",re.I)
 
@@ -59,7 +61,7 @@ def prepare(store):
         bars = store.series(code)
         growth = growth20(bars["bars"],store.day) if bars["status"]=="ready" else None
         week = recent_returns(bars["bars"],store.day,5) if bars["status"]=="ready" else None
-        row.update({RET:growth, "5 日涨幅（%）":week,"20 日年化波动率（%）":snap[2], "收盘（元）":quote[9],
+        row.update({RET:growth, WEEK:week,VOL:snap[2], "收盘（元）":quote[9],
                     "当日涨跌（%）":quote[10], "换手率（%）":snap[6],"滚动市盈率（倍）":snap[5],
                     "市净率（倍）":snap[3]})
         r = financial.get(code)
@@ -70,6 +72,52 @@ def prepare(store):
     item["note"] += (" 按60日动量排名，另列近5和20个成交日的涨幅。各期收益均按参考前收盘衔接。"
                      "20日波动率已年化。财报为截至该日最新已公告记录，各公司报告期可能不同。")
     return item
+
+
+_EXTREME = re.compile(r"([两二三四五六七八九2-9])(?:个|只|家|者)(?:之?中|里|里面)?(?:波动率?)?最([低小高大])")
+_MEASURES = {k.split("（")[0].replace(" ",""):k for k in (VOL, WEEK, RET, MOM)}
+_FIELD = re.compile(r"^\|?(" + "|".join(map(re.escape,_MEASURES)) +
+                    r")(?:[（(][%％][）)])?(?:\||[:：])([+−-]?\d+(?:\.\d+)?)[%％](.*)$")
+
+
+def order_conflict(answer, evidence):
+    """Prove an explicit group comparison against same-day, individually matched figures.
+    Ignore uncertain scopes, ties, unlabeled volatility windows and forecasts.
+    """
+    lines = [s.strip().replace("\t","|").replace(" ","").replace("*","") for s in answer.splitlines()]
+    if not any(_EXTREME.search(s) for s in lines):
+        return ""
+    for item in evidence:
+        if item.get("source") != "序衡研究库（Tushare）" or item.get("endpoint") != "动量排名与候选股对照":
+            continue
+        rows = [r for r in item["rows"] if r.get("证券代码") and r.get("证券名称")]
+        groups, claims, ambiguous = {}, [], set()
+        for line in lines:
+            m = _FIELD.match(line)
+            if not m:
+                continue
+            field = _MEASURES[m[1]]
+            value = float(m[2].replace("−","-"))
+            precision = len(m[2].partition(".")[2])
+            match = [r for r in rows if isinstance(r.get(field),(int,float))
+                     and abs(value-r[field]) <= .5*10**(-precision)+1e-5
+                     and (r["证券代码"][:6] in answer or r["证券名称"] in answer)]
+            if len(match) != 1:
+                ambiguous.add(field)
+                continue
+            groups.setdefault(field, []).append((value,match[0]["证券名称"]))
+            claim = _EXTREME.fullmatch(m[3].strip("（()）|。"))
+            if claim:
+                count = int(claim[1]) if claim[1].isdigit() else "零一二三四五六七八九".index(claim[1].replace("两","二"))
+                claims.append((field,count,value,claim[2]))
+        for field,count,value,kind in claims:
+            data = sorted(groups[field])
+            if field in ambiguous or len(data) != count or len({name for _,name in data}) != count:
+                continue
+            if value != data[0 if kind in "低小" else -1][0]:
+                ordered = "、".join(f"{name} {v:g}%" for v,name in data)
+                return f"截至 {item['scope'][:10]}，{field.split('（')[0]}从低到高依次为{ordered}。"
+    return ""
 
 
 def reconcile(answer, evidence):

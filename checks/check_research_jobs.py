@@ -9,7 +9,8 @@ import time
 
 from xuheng.archive import Archive
 from xuheng.assistant import handle,request_answer
-from xuheng.assistant_candidates import reconcile,prepare,growth20,MOM,RET,broad_momentum
+from xuheng.assistant_candidates import reconcile,prepare,growth20,MOM,RET,VOL,broad_momentum,order_conflict
+from xuheng.assistant_clients import ServiceError
 from xuheng.assistant_site import query_site
 from xuheng import assistant_jobs as jobs
 
@@ -146,6 +147,44 @@ class Windows(unittest.TestCase):
         for question in ["帮我推荐近5日动量股","给我找2024年动量最好的股票","动量策略如何计算","选取20日动量排名",
                          "推荐 2019-01-01 的动量股","推荐不看动量的股票"]:
             self.assertFalse(broad_momentum(question))
+
+
+class Comparison(unittest.TestCase):
+    item = {"source":"序衡研究库（Tushare）","endpoint":"动量排名与候选股对照","scope":"2026-12-18 · 沪深北",
+            "rows":[{"证券代码":"002164.SZ","证券名称":"宁波东力",VOL:106.40192},
+                    {"证券代码":"301252.SZ","证券名称":"同星科技",VOL:138.73926},
+                    {"证券代码":"300473.SZ","证券名称":"德尔股份",VOL:123.73438}]}
+    draft = ("### 宁波东力\n| 20 日年化波动率 | 106.40% |\n### 同星科技\n| 20 日年化波动率 | 138.74% |\n"
+             "### 德尔股份\n| 20 日年化波动率 | 123.73%（三个里最低）|\n我看好它的前景。")
+    corrected = draft.replace("三个里最低","三只中居中")
+
+    def test_same_day_explicit_rank_only(self):
+        proof = order_conflict(self.draft,[self.item])
+        self.assertIn("宁波东力 106.4%、德尔股份 123.73%、同星科技 138.74%",proof)
+        for text in (self.corrected,self.draft.replace("三个","四个"),self.draft.replace("20 日","120 日",1),
+                     self.draft.replace("三个里最低","预计未来最低"),self.draft.replace("106.40%","106.60%"),
+                     self.draft.replace("三个里最低","").replace("138.74%","138.74%（三只中最高）")):
+            self.assertFalse(order_conflict(text,[self.item]))
+
+    def run_answer(self, draft, revision):
+        model = Mock(side_effect=[{"content":draft},revision])
+        with patch("xuheng.assistant.prepare",return_value=self.item):
+            answer,sources=request_answer(PROMPT,[],Mock(day="20261218"),None,model)
+        self.assertEqual(sources,[self.item])
+        self.assertEqual(model.call_args_list[0].args[2],"auto")
+        return answer, model.call_count - 1
+
+    def test_one_optional_review(self):
+        self.assertEqual(self.run_answer(self.corrected,None),(self.corrected,0))
+        self.assertEqual(self.run_answer(self.draft,{"content":self.corrected}),(self.corrected,1))
+
+    def test_invalid_revision_keeps_verified_order_in_front(self):
+        for revision in (ServiceError("timeout"),{"content":self.draft},{"content":"<｜DSML｜calls>"}):
+            answer,n = self.run_answer(self.draft,revision)
+            self.assertEqual(n,1)
+            self.assertTrue(answer.startswith("**数据复核**"))
+            self.assertNotIn("DSML",answer)
+            self.assertIn("我看好它的前景",answer)
 
 
 archive_dir=Path(__file__).resolve().parents[1]/".private"/"database"
