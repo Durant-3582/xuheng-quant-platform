@@ -62,6 +62,8 @@ def open_full_release(directory,origin,index_hash,reader):
     result=PackedArchive(directory,origin,index_hash,reader)
     # The first confirmed release is visible immediately after its three home objects are ready.
     result.prefetch(['snapshot','coverage','series/000300.SH'])
+    from .late_indices import attach
+    attach(result, ROOT / 'static' / 'index-repair.json')
     return result.prepare_names(provider_token())
 
 @st.cache_data(ttl=300,max_entries=4,show_spinner=False)
@@ -82,7 +84,7 @@ def connection():
         directory=str(Path(tempfile.gettempdir())/'xuheng-prices-v1')
         live=active_full_release(release,reader,directory)
         archive=open_full_release(directory,release['origin'],live['index'],reader)
-        if archive.day!=live['day'] or (live.get('bars') and archive.manifest['bars']!=live['bars']):raise ArchiveError('正式库日期或数量与发布记录不一致。')
+        if archive.day!=live['day'] or (live.get('bars') and getattr(archive,'original_bars',archive.manifest['bars'])!=live['bars']):raise ArchiveError('正式库日期或数量与发布记录不一致。')
         return archive
     local_full=ROOT/'.private/database';local_sample=ROOT/'.private/walkthrough/database'
     default=(local_full if (local_full/'manifest.json').is_file() or conf('XUHENG_GITHUB_REPO') or conf('XUHENG_ARCHIVE_BASE')

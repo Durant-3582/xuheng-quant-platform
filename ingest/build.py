@@ -75,6 +75,9 @@ def update(store, output, until, *, reuse_published=False):
     calendar = [r[0] for r in sync.read(store/'series/000001.SH.gz')['bars'] if sync.START <= r[0] <= day]
     if not calendar or calendar[-1] != day or not (store/'snapshot'/(day+'.gz')).is_file():
         raise ValueError('行情尚未更新至最新完整交易日。')
+    if old:
+        import index_reconcile
+        index_reconcile.fill(store, old, calendar)
     previous = old if reuse_published and old and reusable_history(store, old, day, calendar) else None
     if reuse_published:
         print(f'复用截至 {previous} 的已核历史结果。' if previous else

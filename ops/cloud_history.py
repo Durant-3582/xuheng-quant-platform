@@ -116,6 +116,16 @@ def restore(publisher, pointer, private):
             part = input_path(key, day)
             if part is None or not VALUE_PART.fullmatch(part.stem) or not (history / part).is_file():
                 raise ValueError("恢复的低 PB 排名缺少月份。")
+        # Carry verified late quotes into the working copy even if a provider
+        # is temporarily offline. Never change a published archive in place.
+        repair = ROOT / "static" / "index-repair.json"
+        if repair.is_file():
+            ref = json.loads(repair.read_bytes())
+            if ref["base"] == pointer["index"] and ref["day"] == day:
+                data = get_object(publisher, ref["sha256"])
+                if hashlib.sha256(data).hexdigest() != ref["sha256"]:
+                    raise ValueError("指数补录校验失败")
+                (history / ("index-repair-" + day + ".gz")).write_bytes(data)
         history.rename(private / "history")
         (private / "database").mkdir()
         (private / "database/manifest.json").write_text(json.dumps(manifest), encoding="utf-8")

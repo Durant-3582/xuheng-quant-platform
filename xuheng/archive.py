@@ -169,6 +169,19 @@ class Archive:
         obj = self.json("series/"+code)
         if obj["until"] != self.day or obj["symbol"] != code:
             raise ArchiveError("证券日线与行情目录的代码或日期不一致。")
+        additions = getattr(self, "index_additions", {}).get(code, [])
+        revisions = getattr(self, "index_revisions", {}).get(code, {})
+        if additions or revisions:
+            bars = obj["bars"]
+            if revisions:
+                originals = {r[0]:r for r in bars if r[0] in revisions}
+                if any(originals.get(d) != r[0] for d,r in revisions.items()):
+                    raise ArchiveError("指数修订与原记录不符。")
+                bars = [revisions[b[0]][1] if b[0] in revisions else b for b in bars]
+            bars = sorted(bars + additions, key=lambda r: r[0])
+            if any(a[0] >= b[0] for a, b in zip(bars, bars[1:])):
+                raise ArchiveError("指数补录与已有交易日重复。")
+            obj = dict(obj, bars=bars, status="ready")
         return obj
 
     @cached_property
