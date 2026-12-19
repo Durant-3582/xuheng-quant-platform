@@ -17,6 +17,10 @@ function assistantStockData(raw) {
       latest ? latest.variance * 10000 : null, reason]]);
   }
   const prices = researchPrices(stock.filter(b => b.day >= p.listed && b.day <= p.last), p.calendar);
+  if (p.mode === "year_risk") {
+    const risk = prices.end?.d === p.asOf ? yearRisk(prices) : null;
+    return JSON.stringify([percent(risk?.vol), percent(risk?.worst)]);
+  }
   if (p.mode === "technicals" || p.mode === "technical_history") {
     const readings=technicalSeries(prices.points);
     const history=p.mode==="technical_history";

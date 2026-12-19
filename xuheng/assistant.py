@@ -241,8 +241,8 @@ def request_answer(question, history, store, client, model, *, web=None, progres
                 except ServiceError:
                     _log.warning("assistant_comparison_unavailable request=%s", _trace.get())
             if conflict:
-                answer = ("**数据复核**  " + conflict + "下文的高低排序有误，请以此处为准。"
-                          "依赖该排序的判断有待重新评估。\n\n" + answer)
+                answer = ("**数据复核**  " + conflict + "下文涉及这一指标的比较有误，请以此处为准。"
+                          "依赖该比较的判断有待重新评估。\n\n" + answer)
         if checked:
             evidence.append({"source":"序衡研究库","endpoint":"收益窗口复核","scope":"按证券代码与截止日复核",
                              "rows":checked,"note":"收益单位为百分数。正文已按同日对应窗口校正。"})

@@ -9,7 +9,7 @@ import time
 
 from xuheng.archive import Archive
 from xuheng.assistant import handle,request_answer
-from xuheng.assistant_candidates import reconcile,prepare,growth20,MOM,RET,VOL,broad_momentum,order_conflict
+from xuheng.assistant_candidates import reconcile,prepare,growth20,MOM,RET,VOL,YEAR,DRAWDOWN,broad_momentum,order_conflict
 from xuheng.assistant_clients import ServiceError
 from xuheng.assistant_site import query_site
 from xuheng import assistant_jobs as jobs
@@ -133,6 +133,15 @@ class Windows(unittest.TestCase):
                      "我认为电科网安依然有风险。","2026-12-18，电科网安60日动量为+87.55%。"]:
             self.assertEqual(reconcile(text,[self.item]),(text,[]))
 
+    def test_unit_in_header_only(self):
+        for text in ("|指标|电科网安 002268|\n|60 日动量 %|134.04|\n|20 日涨幅 %|87.55|",
+                     "股票|60日动量（%）|20日涨幅（%）\n电科网安|134.04|87.55"):
+            answer,checks=reconcile(text,[self.item])
+            self.assertEqual(len(checks),2)
+            self.assertLess(answer.index("87.55"),answer.index("134.04"))
+            no_units=text.replace("%","")
+            self.assertEqual(reconcile(no_units,[self.item]),(no_units,[]))
+
     def test_growth_chain_and_suspensions(self):
         bars=[[f"202601{i:02}",0,0,0,101,100,0,1,0] for i in range(1,22)]
         self.assertAlmostEqual(growth20(bars,"20260121"),(1.01**20-1)*100,places=5)
@@ -166,6 +175,18 @@ class Comparison(unittest.TestCase):
                      self.draft.replace("三个里最低","").replace("138.74%","138.74%（三只中最高）")):
             self.assertFalse(order_conflict(text,[self.item]))
 
+    def test_annualization_and_year_window(self):
+        rows = [{"证券代码":str(i),"证券名称":f"样本{i}",VOL:115 if i<14 else 76,YEAR:80} for i in range(20)]
+        packet = dict(self.item,rows=rows)
+        text = "榜单前列动辄一年波动率超过 100%、20 日涨幅翻倍。"
+        proof = order_conflict(text,[packet])
+        self.assertIn("超过100%的有14只",proof)
+        self.assertIn("超过100%的有0只",proof)
+        for s in ("如果"+text, text.replace("一年","20日"), "榜单前列一年波动率超过100%的有0只。"):
+            self.assertFalse(order_conflict(s,[packet]))
+        rows[0][YEAR]=None
+        self.assertFalse(order_conflict(text,[packet]))
+
     def run_answer(self, draft, revision):
         model = Mock(side_effect=[{"content":draft},revision])
         with patch("xuheng.assistant.prepare",return_value=self.item):
@@ -198,12 +219,14 @@ class Market(unittest.TestCase):
         result=prepare(self.store)
         rows=result["rows"]
         self.assertEqual(len(rows),20)
-        args=dict(tables=["stock_study"],symbols=[r["证券代码"] for r in rows],sql="SELECT symbol,day,return_20d_pct FROM stock_study")
+        args=dict(tables=["stock_study"],symbols=[r["证券代码"] for r in rows],sql="SELECT symbol,day,return_20d_pct,volatility_1y_pct,drawdown_1y_pct FROM stock_study")
         checked={r["symbol"]:r for r in query_site(self.store,None,args)["rows"]}
         for r in rows:
             code=r["证券代码"]
             self.assertEqual(checked[code]["day"],self.store.day)
             self.assertAlmostEqual(checked[code]["return_20d_pct"],r[RET],places=4)
+            self.assertAlmostEqual(checked[code]["volatility_1y_pct"],r[YEAR],places=5)
+            self.assertAlmostEqual(checked[code]["drawdown_1y_pct"],r[DRAWDOWN],places=5)
             if r.get("公告日"): self.assertLessEqual(r["公告日"],self.store.day)
         model=Mock(return_value={"content":"根据资料给出独立分析。"})
         _,evidence=request_answer(PROMPT,[],self.store,None,model)

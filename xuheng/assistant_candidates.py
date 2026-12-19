@@ -1,4 +1,6 @@
 """Build a dated starting comparison from the existing daily research snapshot."""
+from bisect import bisect_right
+import json
 import math
 import re
 
@@ -8,6 +10,8 @@ MOM = FACTOR_LABELS["mom"]
 RET = "20 日涨幅（%）"
 VOL = FACTOR_LABELS["vol"]
 WEEK = "5 日涨幅（%）"
+YEAR = "近一年年化波动率（%）"
+DRAWDOWN = "近一年最大回撤（%）"
 PREFILL = re.compile("推荐|挑|筛|选|找|哪[些几]|给[我出].*[只个]")
 EXPLICIT = re.compile(r"\d{4}[-年/.]|\d{8}|\d{6}(?!\d)|上周|昨天|昨日|上月|去年|历史|回测|复盘|过去|截至|当时|行业|板块|港股|美股|指数|ETF|基金|不[用要看按选]动量|排除动量",re.I)
 
@@ -42,8 +46,32 @@ def growth20(bars,day):
     return recent_returns(bars,day,20)
 
 
+def _annual(risk, bars, calendar, quote, day):
+    # Keep the last traded anchor at or before the start, including across a suspension.
+    if not bars or len(calendar) < 253 or calendar[-1] != day:
+        return None, None
+    left = max(0, bisect_right(bars,calendar[0],key=lambda b:b[0])-1)
+    while left and bars[left][7] == 0:
+        left -= 1
+    listed = max(quote[6] or "20000101","20211115" if quote[0].endswith(".BJ") else "20000101")
+    payload = dict(mode="year_risk", bars=bars[left:], calendar=calendar, asOf=day,
+                   listed=listed, last=quote[7] or day)
+    return json.loads(risk(json.dumps(payload, separators=(",",":"), allow_nan=False)))
+
+
+def _vol_summary(rows):
+    parts = []
+    for field,window in ((VOL,"近20日"),(YEAR,"近一年（252个交易日）")):
+        values = [r[field] for r in rows if r.get(field) is not None]
+        if values:
+            parts.append(f"{window}年化波动率覆盖{len(values)}只，范围为{min(values):.2f}%至{max(values):.2f}%，"
+                         f"超过100%的有{sum(v>100 for v in values)}只")
+    return "。".join(parts)
+
+
 def prepare(store):
     from .factor_studies import read,edition
+    from .assistant_site import Sources
     index = edition(store)
     if index["day"] != store.day:
         return None
@@ -53,15 +81,18 @@ def prepare(store):
     reader = getattr(store,"service","")
     snapshots = {r[0]:r for r in read(index,"current",reader)}
     financial = read(index,"fin/latest",reader)
+    calendar = store.daily["dates"][-253:]
+    risk = Sources(store,None,{}).js.get("assistantStockData")
     if hasattr(store,"prefetch"):
         store.prefetch(["series/"+r["证券代码"] for r in item["rows"]])
     for row in item["rows"]:
         code = row["证券代码"]
         snap,quote = snapshots[code],store.catalog[code]
         bars = store.series(code)
+        annual,drawdown = _annual(risk,bars["bars"] if bars["status"]=="ready" else [],calendar,quote,store.day)
         growth = growth20(bars["bars"],store.day) if bars["status"]=="ready" else None
         week = recent_returns(bars["bars"],store.day,5) if bars["status"]=="ready" else None
-        row.update({RET:growth, WEEK:week,VOL:snap[2], "收盘（元）":quote[9],
+        row.update({RET:growth, WEEK:week,VOL:snap[2],YEAR:annual,DRAWDOWN:drawdown, "收盘（元）":quote[9],
                     "当日涨跌（%）":quote[10], "换手率（%）":snap[6],"滚动市盈率（倍）":snap[5],
                     "市净率（倍）":snap[3]})
         r = financial.get(code)
@@ -70,12 +101,17 @@ def prepare(store):
                         "营收同比（%）":r[6],"归母净利润同比（%）":r[7]})
     item["endpoint"] = "动量排名与候选股对照"
     item["note"] += (" 按60日动量排名，另列近5和20个成交日的涨幅。各期收益均按参考前收盘衔接。"
-                     "20日波动率已年化。财报为截至该日最新已公告记录，各公司报告期可能不同。")
+                     "年化表示计算单位，观察窗口分为近20日和近一年。"
+                     f"本页{len(item['rows'])}只候选股中，{_vol_summary(item['rows'])}。"
+                     "财报为截至该日最新已公告记录，各公司报告期可能不同。")
     return item
 
 
 _EXTREME = re.compile(r"([两二三四五六七八九2-9])(?:个|只|家|者)(?:之?中|里|里面)?(?:波动率?)?最([低小高大])")
-_MEASURES = {k.split("（")[0].replace(" ",""):k for k in (VOL, WEEK, RET, MOM)}
+_MEASURES = {k.split("（")[0].replace(" ",""):k for k in (VOL, WEEK, RET, MOM, YEAR)}
+_BOARD = re.compile(r"(?:动量榜单?|榜单)(?:前列|前排|前20(?:名|只)?)(?:的股票)?"
+                    r"(?:动辄|有多只|有不少|大多|普遍|不少|中有股票)?(?:近)?(一年|1年|252个交易日|20日)"
+                    r"(?:的)?(?:年化)?波动率(?:年化)?(?:超过|高于|>)(\d+(?:\.\d+)?)[%％](?=[，。！、\n]|$)")
 _FIELD = re.compile(r"^\|?(" + "|".join(map(re.escape,_MEASURES)) +
                     r")(?:[（(][%％][）)])?(?:\||[:：])([+−-]?\d+(?:\.\d+)?)[%％](.*)$")
 
@@ -85,12 +121,19 @@ def order_conflict(answer, evidence):
     Ignore uncertain scopes, ties, unlabeled volatility windows and forecasts.
     """
     lines = [s.strip().replace("\t","|").replace(" ","").replace("*","") for s in answer.splitlines()]
-    if not any(_EXTREME.search(s) for s in lines):
+    board = [m for s in lines for m in _BOARD.finditer(s) if not re.search(
+        "没有|如果|假如|预期|预测|并非|未来|是否|并无|预计|可能|并不|不代表",s[:m.start()])]
+    if not board and not any(_EXTREME.search(s) for s in lines):
         return ""
     for item in evidence:
         if item.get("source") != "序衡研究库（Tushare）" or item.get("endpoint") != "动量排名与候选股对照":
             continue
         rows = [r for r in item["rows"] if r.get("证券代码") and r.get("证券名称")]
+        for claim in board:
+            field = VOL if claim[1] == "20日" else YEAR
+            if (len(rows)==20 and all(isinstance(r.get(field),(int,float)) and
+                                       r[field] <= float(claim[2]) for r in rows)):
+                return f"截至 {item['scope'][:10]}，动量榜前20只中，{_vol_summary(rows)}。"
         groups, claims, ambiguous = {}, [], set()
         for line in lines:
             m = _FIELD.match(line)
@@ -154,6 +197,9 @@ def reconcile(answer, evidence):
     names = re.compile("|".join(map(re.escape, sorted(aliases,key=len,reverse=True))))
     horizon = re.compile(r"(?<![\d.])(20|60)\s*(?:个?交易)?[天日](?!\s*(?:均线|年化|波动|换手|回撤|胜率|排名|分位))")
     pct = re.compile(r"([+＋−-]?\d+(?:\.\d+)?)\s*[%％]")
+    number = re.compile(r"[\s*]*([+＋−-]?\d+(?:\.\d+)?)[\s*]*")
+    def percentage(cell, label):
+        return pct.search(cell) or (number.fullmatch(cell) if re.search("[%％]",label) else None)
     checks, edits = [], []
     def verify(match,code,window,offset):
         n = match[1].replace("＋","+").replace("−","-")
@@ -178,16 +224,16 @@ def reconcile(answer, evidence):
                 h=horizon.search(header)
                 if h and not other_metric.search(header):
                     for i,code in securities.items():
-                        if i<len(cells) and (m:=pct.search(cells[i][0])):
+                        if i<len(cells) and (m:=percentage(cells[i][0],header)):
                             verify(m,code,int(h[1]),line.start()+cells[i].start())
                 if h or pct.search(text):
                     continue
             if not names.search(text):
-                columns={i:m for i,c in enumerate(cells) if (m:=horizon.search(c[0])) and not other_metric.search(c[0])}
+                columns={i:(m,c[0]) for i,c in enumerate(cells) if (m:=horizon.search(c[0])) and not other_metric.search(c[0])}
                 if columns:
                     securities={}
                 continue
-            if not pct.search(text) and not names.search(header):
+            if not pct.search(text) and not names.search(header) and not columns:
                 securities={}
                 for i,c in enumerate(cells):
                     values={aliases[m[0]] for m in names.finditer(c[0])}
@@ -197,8 +243,8 @@ def reconcile(answer, evidence):
                 continue
             codes={aliases[m[0]] for m in names.finditer(text)}
             if len(codes)==1:
-                for i,h in columns.items():
-                    if i<len(cells) and (m:=pct.search(cells[i][0])):
+                for i,(h,label) in columns.items():
+                    if i<len(cells) and (m:=percentage(cells[i][0],label)):
                         verify(m,next(iter(codes)),int(h[1]),line.start()+cells[i].start())
             continue
         columns,securities={},{}
