@@ -47,10 +47,10 @@ function assistantStockData(raw) {
   const active = p.active && end.d === p.asOf && (p.historical ||
     (Number.isFinite(p.quote?.close) && Math.abs(p.quote.close - end.close) < .005));
   const result = assessment(prices, profile), risk = yearRisk(prices);
-  const history = signalHistory(prices, profile, result);
-  const sim = active ? simulateYear(prices, p.code) : null;
-  const rating = signalRating(result, history, sim, prices, active);
-  const relative = active && p.totalLaunch ? relativeHistory(history, bars(p.total), p.totalLaunch) : null;
+  const history = p.needRating !== false || p.needRelative !== false ? signalHistory(prices, profile, result) : null;
+  const sim = active && p.needSimulation !== false ? simulateYear(prices, p.code) : null;
+  const rating = p.needRating === false ? {} : signalRating(result, history, sim, prices, active);
+  const relative = active && p.needRelative !== false && p.totalLaunch ? relativeHistory(history, bars(p.total), p.totalLaunch) : null;
   const outlook = relative?.direction == null ? null :
     relative.direction > 0 ? "相对偏强" : relative.direction < 0 ? "相对偏弱" : "相对持平";
   const recent = stockWindows(stock);

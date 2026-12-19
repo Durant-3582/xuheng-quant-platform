@@ -190,3 +190,15 @@ html{overflow-y:auto}
 #security-plot:has(+ #sec-legend .index-legend) .chart{height:280px}
 @media(max-width:680px){.index-chip small{display:none}.index-comparison .entry{font-size:12px}#security-plot:has(+ #sec-legend .index-legend) .chart{height:230px}}
 @media(max-width:520px){.stock-tabs button{font-size:13px;padding:6px}.stock-grid .chart{height:240px}.research-readings{font-size:12px}.research-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#research-chat,.answer-turn,.answer-turn details{min-width:0;max-width:100%}
+.answer-turn{scroll-margin-top:16px}
+.answer-turn .tbl{max-width:100%;overflow-x:auto}
+.chat-status:not(:empty):not(.error){color:var(--green);font-size:14px;line-height:1.55}
+@media(max-width:620px){
+ #research-chat .actions,#chat-access .actions{display:flex;flex-wrap:wrap;gap:8px}
+ #research-chat .actions button,#chat-access button{min-height:42px;white-space:normal}
+ #research-question,#chat-password{font-size:16px;max-width:100%}
+ .answer-turn{padding:14px 12px}
+ .answer-turn .tbl th,.answer-turn .tbl td{max-width:70vw}
+ .chat-examples button{white-space:normal;max-width:100%;overflow-wrap:anywhere}
+}

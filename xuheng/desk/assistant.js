@@ -1,14 +1,106 @@
 import {api,box,date,esc,note,table,title} from "./lab.js";
 
-const call = body => api("/api/assistant", 360000, {body:JSON.stringify(body)});
-let turns = [], draft = "", pending = "", failure = "", retryId, ready = false;
-let access = "", challenge = "";
+const call = body => api("/api/assistant", ["poll","start"].includes(body.action)?8000:18000,
+  {body:JSON.stringify(body)});
+let turns = [], draft = "", pending = "", failure = "", ready = false;
+let access = "", challenge = "", activeView;
+const RECEIPT = "xuheng.research.pending.v1";
+function readTicket(){
+  try{
+    const t=JSON.parse(sessionStorage.getItem(RECEIPT));
+    if (/^[a-f0-9]{64}$/.test(t?.receipt)&&/^[a-f0-9-]{32,36}$/.test(t?.turnId)) return t;
+  } catch {}
+  return null;
+}
+let ticket=readTicket(), timer, checking=false, stage="", retries=0, unsent="";
+function remember(t){
+  ticket=t;
+  if(!t)unsent="";
+  try{
+    if(t)sessionStorage.setItem(RECEIPT,JSON.stringify(t));
+    else sessionStorage.removeItem(RECEIPT);
+  }catch{} // Browsers with disabled storage still support live polling.
+}
+function randomId(n) {
+  return Array.from(crypto.getRandomValues(new Uint8Array(n)),b=>b.toString(16).padStart(2,"0")).join("");
+}
+function schedule(delay){
+  clearTimeout(timer);
+  if(!ticket||access!=="unlocked"||!activeView?.current()||document.hidden)return;
+  timer=setTimeout(()=>track(),delay);
+}
+function completed(t,reply){
+  if(ticket!==t)return;
+  if(reply.status==="running"){
+    stage=reply.stage+" · "+Math.floor(reply.elapsed)+" 秒";
+    pending="ask";
+    activeView?.progress();
+    return;
+  }
+  if(reply.status==="done" && reply.turn?.id===t.turnId){
+    turns=[...turns.filter(previous=>previous.id!==t.turnId),reply.turn].slice(-12);
+    failure="";draft="";
+  }else{
+    failure=reply.message || "没有找到该问题的记录。请检查对话记录，确认后再发送。";
+  }
+  remember(null);pending="";stage="";activeView?.render();
+  if(!failure)activeView?.showAnswer();
+}
+async function track(question){
+  const t=ticket;
+  if(checking||!t||access!=="unlocked"||pending==="lock")return;
+  if(navigator.onLine===false){
+    if(question)unsent=question;
+    stage="网络已断开，联网后会继续取回回答";activeView?.progress();schedule(3000);return;
+  }
+  checking=true;
+  question=question || unsent;unsent="";
+  try{
+    const reply=await call(question?{action:"start",...t,question}:{action:"poll",...t});
+    if(ticket!==t||pending==="lock")return;
+    retries=0;
+    if(!applyAccess(reply)){
+      pending="";failure="请重新解锁，继续取回上一条回答。";
+      activeView?.render();return;
+    }
+    if(document.hidden||!activeView?.current())return;
+    completed(t,reply);
+  }catch(err){
+    if(ticket!==t||pending==="lock")return;
+    if(!/读取数据超时|连接中断|网络已断开|加载失败/.test(err.message)){
+      completed(t,{status:"failed",message:err.message});return;
+    }
+    retries++;
+    stage="正在重新连接并取回回答，无需重复发送";
+    activeView?.progress();
+  }finally{
+    checking=false;
+    if(ticket===t&&pending==="ask"&&access==="unlocked"){
+      schedule(retries?Math.min(12000,1000*retries):850);
+    }else if(ticket&&ticket!==t)schedule(0);
+  }
+}
+function resume(){
+  if(!ticket||access!=="unlocked"||!activeView?.current()||pending==="lock")return;
+  if(turns.some(t=>t.id===ticket.turnId)){
+    remember(null);pending="";draft="";stage="";activeView.render();return;
+  }
+  if(pending!=="ask"){
+    pending="ask";stage="正在取回上一条研究回答";activeView.render();
+  }
+  schedule(0);
+}
+if(typeof window!=="undefined"){
+  window.addEventListener("online",resume);
+  window.addEventListener("pageshow",resume);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)resume()});
+}
 
 function applyAccess(reply) {
   access = reply?.access || "";
   challenge = reply?.challenge || "";
   if (access !== "unlocked") {
-    turns = []; draft = ""; retryId = undefined; ready = false;
+    turns = []; draft = ""; ready = false;
   } else if ("ready" in reply) ready = reply.ready;
   if (Array.isArray(reply?.turns) && access === "unlocked") turns = reply.turns;
   return access === "unlocked";
@@ -60,6 +152,15 @@ export function turnView(turn) {
 
 export async function assistantPage({panel,day,current}) {
   let checked = false, loadError = "";
+  function progress(){
+    if(!current()||pending!=="ask")return;
+    const status=panel.querySelector(".chat-status");
+    if(status)status.textContent=stage || "正在提交研究问题…";
+  }
+  function showAnswer(){
+    if(current())panel.querySelector(".answer-turn:last-child")?.scrollIntoView({block:"start"});
+  }
+  activeView={current,render,progress,showAnswer};
   const examples = ["从全 A 股推荐 3 只值得研究的股票，说说你为什么选它们、各有什么风险。","对比贵州茅台与五粮液相对沪深300的120日滚动 Beta，列出窗口和数据依据。",
     date(day)+"，沪深300收盘多少点？","最近有多少只 A 股站上了 200 日均线？"];
   const head = title("研究问答","与 DeepSeek V4.1 Flash 讨论 A 股。优先查询本站和 Tushare，缺少的信息可检索外部资料，并查看数据依据与原文。");
@@ -84,7 +185,7 @@ export async function assistantPage({panel,day,current}) {
       const form=panel.querySelector("#chat-access"), input=form.querySelector("input"), submit=form.querySelector("button");
       input.disabled=submit.disabled=!!pending;
       const status=panel.querySelector(".chat-status");
-      status.textContent=pending==="unlock"?"正在验证密码…":failure;
+      status.textContent=pending==="unlock"?"正在验证密码…":failure || (ticket?"解锁后将继续取回上一条回答，无需重复发送。":"");
       status.classList.toggle("error",!!failure);
       form.onsubmit=async e=>{
         e.preventDefault();if(pending||!input.value)return;
@@ -94,7 +195,7 @@ export async function assistantPage({panel,day,current}) {
           const reply=await call({action:"unlock",proof:await proof});
           applyAccess(reply);failure=reply.message || "";
         } catch(err) {failure=err.message;}
-        finally {pending="";render(true);}
+        finally {pending="";render(!ticket);resume();}
       };
       if(focus)input.focus({preventScroll:true});
       return;
@@ -105,8 +206,8 @@ export async function assistantPage({panel,day,current}) {
         '<textarea id="research-question" rows="3" maxlength="900" placeholder="向研究助手提问，例如：有哪些低估值的股票值得关注？"></textarea>'+
         '<div class="actions"><button class="primary" type="submit" '+(disabled?'disabled':'')+'>发送问题</button>'+
         (turns.length?'<button class="quiet" type="button" id="clear-chat" '+(pending?'disabled':'')+'>清空对话</button>':'')+
-        '<button class="quiet" type="button" id="lock-chat" '+(pending?'disabled':'')+'>'+
-        (turns.length || draft ? '锁定并清空本次对话' : '锁定问答')+'</button></div></form>'+
+        '<button class="quiet" type="button" id="lock-chat" '+(pending&&pending!=="ask"?'disabled':'')+'>'+
+        (pending==="ask" ? "停止并锁定，清空对话" : turns.length || draft ? '锁定并清空本次对话' : '锁定问答')+'</button></div></form>'+
         '<p class="chat-status" role="status"></p>'+
         (!turns.length?'<div class="chat-examples">'+examples.map((q,i)=>'<button class="quiet" data-example="'+i+'" type="button">'+esc(q)+'</button>').join("")+'</div>':""))+'</div>';
     const input=panel.querySelector("textarea"), form=panel.querySelector("form");
@@ -114,10 +215,10 @@ export async function assistantPage({panel,day,current}) {
     const send=form.querySelector('[type="submit"]');
     send.disabled=disabled || !draft.trim();
     const status=panel.querySelector(".chat-status");
-    status.textContent=({ask:"正在查询数据并核对回答…",clear:"正在清空对话…",lock:"正在锁定问答…"})[pending] ||
+    status.textContent=({ask:stage || "正在提交研究问题…",clear:"正在清空对话…",lock:"正在锁定问答…"})[pending] ||
       failure || (!ready ? "问答所需的网站密钥尚未配置齐全。" : "");
     status.classList.toggle("error",!!failure);
-    function setDraft() {draft=input.value;retryId=undefined;send.disabled=disabled || !draft.trim();}
+    function setDraft() {draft=input.value;send.disabled=disabled || !draft.trim();}
     input.oninput=setDraft;
     input.onkeydown=e=>{if(e.key==="Enter" && (e.metaKey||e.ctrlKey) && !e.isComposing) {
       e.preventDefault(); if(!send.disabled)form.requestSubmit();
@@ -128,22 +229,19 @@ export async function assistantPage({panel,day,current}) {
     }
     form.onsubmit=async e=>{
       e.preventDefault();if(pending || !ready || !input.value.trim()) return;
-      const question=input.value.trim(), turnId=retryId || crypto.randomUUID();
-      draft=question;retryId=turnId;pending="ask";failure="";render();
-      try{
-        const reply=await call({action:"ask",question,turnId});
-        if(!applyAccess(reply))return;
-        const {turn}=reply;
-        turns=[...turns.filter(t=>t.id!==turn.id),turn].slice(-12);draft="";retryId=undefined;
-      }catch(err){failure=err.message;}
-      finally{pending="";render();}
+      const question=input.value.trim();
+      remember({turnId:randomId(16),receipt:randomId(32)});
+      draft=question;pending="ask";stage="正在提交研究问题…";failure="";retries=0;render();
+      await track(question);
     };
     const reset=async action=>{
-      if(pending)return;
-      pending=action;failure="";render();
-      try{applyAccess(await call({action}));draft="";retryId=undefined;}
-      catch(err){failure=err.message;}
-      finally{pending="";render(true);}
+      if(pending&&!(pending==="ask"&&action==="lock"))return;
+      clearTimeout(timer);pending=action;failure="";render();
+      try{
+        const reply=await call({action,receipt:ticket?.receipt});
+        applyAccess(reply);remember(null);draft="";stage="";
+      }catch(err){failure=err.message;}
+      finally{pending="";render(true);resume();}
     };
     const clear=panel.querySelector("#clear-chat");
     if(clear)clear.onclick=()=>reset("clear");
@@ -155,7 +253,8 @@ export async function assistantPage({panel,day,current}) {
     const state=await call({action:"history"});
     if(!current())return;
     applyAccess(state);checked=true;
+    if(access!=="unlocked"&&pending==="ask")pending="";
     if(!pending)failure="";
   }catch(err){loadError=err.message;}
-  render();
+  render();resume();
 }

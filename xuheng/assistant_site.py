@@ -78,6 +78,7 @@ class Sources:
         self.notes = []
         self.reader = getattr(store, "service", "")
         self._series = {}
+        self.columns = {}
 
     @cached_property
     def study(self):
@@ -122,6 +123,14 @@ class Sources:
         payload = dict(mode=mode, code=code, bars=bars, index=market, launch=bench[6],
                        stockStatus=status, marketStatus=market_status)
         if mode == "study":
+            cols = self.columns.get(key, set())
+            # SQL reads include expressions, ordering, filters and joins. Only
+            # skip optional calculations whose results are never observed.
+            full = not cols
+            rating = bool({"rating","cap_pct"} & cols) or full
+            relative = full or any(c.startswith("relative_") and c != "relative_20d_pp" for c in cols)
+            simulation = rating or any(c.startswith("sim_") for c in cols)
+            payload.update(needRating=rating, needRelative=relative, needSimulation=simulation)
             ret = json.loads(self.js.eval("JSON.stringify(totalReturnCodes)")).get(bench[0])
             values = valuation_history(self.store,code)
             self.notes.append("月末估值版本 "+str(values["edition"] or "无"))
@@ -133,7 +142,7 @@ class Sources:
                 valuations=[r for r in values["rows"] if r[0]<=self.cutoff],
                 quote=None if historical else dict(d=self.cutoff,close=item[9],pe=item[12],pb=item[13]),
                 totalLaunch=self.store.catalog[ret][6] if ret in self.store.catalog else None,
-                total=self.series(ret,cache=True)[1] if ret in self.store.catalog else [])
+                total=self.series(ret,cache=True)[1] if relative and ret in self.store.catalog else [])
         result = self.js.get("assistantStockData")(json.dumps(payload,separators=(",",":"),allow_nan=False))
         for row in json.loads(result):
             yield (code,name,bench[0],*row)
@@ -253,11 +262,13 @@ class Stddev:
         return math.sqrt(max(0,self.m2)/(self.n-1)) if self.n>1 else None
 
 
-def select_rows(db,tables,sql):
+def select_rows(db,tables,sql,*,plan=None):
     source_reads = set()
     def authorize(action, arg, column, database, trigger):
         if action==sqlite3.SQLITE_READ and arg in tables:
             source_reads.add(arg)
+            if plan is not None:
+                plan.setdefault(arg,set()).add(column or "")
             return sqlite3.SQLITE_OK
         if action==sqlite3.SQLITE_SELECT:
             return sqlite3.SQLITE_OK
@@ -270,7 +281,9 @@ def select_rows(db,tables,sql):
     deadline=time.monotonic()+3
     db.set_progress_handler(lambda:time.monotonic()>deadline,2000)
     try:
-        cur=db.execute(sql)
+        cur=db.execute(("EXPLAIN " if plan is not None else "")+sql)
+        if plan is not None and source_reads:
+            return
         if not cur.description or not source_reads:
             raise ValueError("请用 FROM 引用已选择的站内研究表。")
         columns=[c[0] for c in cur.description]
@@ -297,7 +310,7 @@ def select_rows(db,tables,sql):
 def query_site(store,client,p):
     names=p["tables"]
     if not names or any(not isinstance(k,str) or k not in TABLES for k in names):
-        raise ValueError("请选择目录内的数据表。")
+        raise ValueError("请在 tables 使用目录中的表名，可选："+"、".join(TABLES)+"。")
     names=list(dict.fromkeys(names))
     if not p["sql"].lstrip().lower().startswith(("select","with")):
         raise ValueError("站内数据查询使用 SELECT 或 WITH。")
@@ -312,6 +325,16 @@ def query_site(store,client,p):
             columns=TABLES[key][1].split()
             definitions=",".join('"'+c+'" '+("TEXT" if c in TEXT else "NUMERIC") for c in columns)
             db.execute(f'CREATE TABLE "{key}" ({definitions})')
+        # Validate the actual read-only statement on empty relations before fetching
+        # any daily series or running expensive stock simulations.
+        select_rows(db,names,p["sql"],plan=inputs.columns)
+        db.set_authorizer(None)
+        db.set_progress_handler(None,0)
+        db.execute("PRAGMA query_only=OFF")
+        for key in names:
+            if key not in inputs.columns:
+                continue
+            columns=TABLES[key][1].split()
             marks=",".join("?" for _ in columns)
             db.executemany(f'INSERT INTO "{key}" VALUES ({marks})',inputs.rows(key))
         rows,more=select_rows(db,names,p["sql"])
