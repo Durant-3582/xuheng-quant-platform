@@ -116,6 +116,16 @@ class Windows(unittest.TestCase):
             self.assertEqual(len(checks),1)
         self.assertIn("134.04%",reconcile("电科网安20日涨幅87.55%",[self.item])[0])
 
+    def test_transposed_and_longer_windows(self):
+        text="|指标|电科网安 002268|东方海洋|\n|---|---|---|\n|60 日动量|+134.04%|+210.2%|\n|20 日涨幅|+87.55%|+98.5%|\n|20日波动率|+87.55%|54.6%|"
+        answer,edits=reconcile(text,[self.item])
+        self.assertEqual(len(edits),2)
+        self.assertIn("|60 日动量|+87.55%|+210.2%|",answer)
+        self.assertIn("|20 日涨幅|+134.04%|+98.5%|",answer)
+        self.assertTrue(answer.endswith("|20日波动率|+87.55%|54.6%|"))
+        for text in ("电科网安120日涨幅87.55%","电科网安260日涨幅134.04%"):
+            self.assertEqual(reconcile(text,[self.item]),(text,[]))
+
     def test_preserve_units_forecasts_and_correct_values(self):
         for text in ["电科网安 20日年化波动率 87.55%","电科网安60日动量87.55%，20日涨幅134.04%",
                      "电科网安 60日涨幅87.55%，预期未来20日上涨87.55%","个股|20日波动率|60日换手率\n电科网安|87.55%|134.04%",

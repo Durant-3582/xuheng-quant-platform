@@ -89,6 +89,7 @@ def reconcile(answer, evidence):
                 aliases[code] = aliases[code[:6]] = code
                 if row.get("证券名称"):
                     aliases[row["证券名称"]] = code
+                    aliases["".join(row["证券名称"].split())] = code
                 records[code].update({60:row[MOM],20:row.get(RET,records[code].get(20)),"date":day})
     if not records:
         return answer, []
@@ -103,7 +104,7 @@ def reconcile(answer, evidence):
     if not aliases:
         return answer, []
     names = re.compile("|".join(map(re.escape, sorted(aliases,key=len,reverse=True))))
-    horizon = re.compile(r"(20|60)\s*(?:个?交易)?[天日](?!\s*(?:均线|年化|波动|换手|回撤|胜率|排名|分位))")
+    horizon = re.compile(r"(?<![\d.])(20|60)\s*(?:个?交易)?[天日](?!\s*(?:均线|年化|波动|换手|回撤|胜率|排名|分位))")
     pct = re.compile(r"([+＋−-]?\d+(?:\.\d+)?)\s*[%％]")
     checks, edits = [], []
     def verify(match,code,window,offset):
@@ -116,15 +117,35 @@ def reconcile(answer, evidence):
         value = f"{expected:+.2f}" if n.startswith("+") else f"{expected:.2f}"
         edits.append((offset+match.start(1),offset+match.end(1),value))
         checks.append(dict(证券代码=code,截止日=records[code]["date"],核对项目=f"{window}日",依据值=expected))
-    columns={}
+    columns, securities = {}, {}
+    other_metric = re.compile("波动|回撤|预测|目标|换手|风险|预期|溢价|未来|评分|分位|超额|年化|振幅|均线|成交|胜率|模拟|同比|贡献")
     for line in re.finditer(r"[^\n]+", answer):
         text=line[0]
         if "|" in text:
             cells=list(re.finditer(r"[^|]+",text))
+            if not cells or re.fullmatch(r"[\s:|-]+",text):
+                continue
+            header=cells[0][0]
+            if securities and not names.search(text):
+                h=horizon.search(header)
+                if h and not other_metric.search(header):
+                    for i,code in securities.items():
+                        if i<len(cells) and (m:=pct.search(cells[i][0])):
+                            verify(m,code,int(h[1]),line.start()+cells[i].start())
+                if h or pct.search(text):
+                    continue
             if not names.search(text):
-                if not re.fullmatch(r"[\s:|-]+",text):
-                    columns={i:m for i,c in enumerate(cells) if (m:=horizon.search(c[0])) and
-                             not re.search("波动|回撤|预测|目标|换手|风险|预期|溢价|未来|评分|分位|超额|年化|振幅",c[0])}
+                columns={i:m for i,c in enumerate(cells) if (m:=horizon.search(c[0])) and not other_metric.search(c[0])}
+                if columns:
+                    securities={}
+                continue
+            if not pct.search(text) and not names.search(header):
+                securities={}
+                for i,c in enumerate(cells):
+                    values={aliases[m[0]] for m in names.finditer(c[0])}
+                    if len(values)==1:
+                        securities[i]=values.pop()
+                columns={}
                 continue
             codes={aliases[m[0]] for m in names.finditer(text)}
             if len(codes)==1:
@@ -132,7 +153,7 @@ def reconcile(answer, evidence):
                     if i<len(cells) and (m:=pct.search(cells[i][0])):
                         verify(m,next(iter(codes)),int(h[1]),line.start()+cells[i].start())
             continue
-        columns={}
+        columns,securities={},{}
         for phrase in re.finditer(r"[^。！？；;]+",text):
             window=code=None
             part=phrase[0]
