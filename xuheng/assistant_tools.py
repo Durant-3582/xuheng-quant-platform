@@ -142,6 +142,10 @@ def resolve(store, value):
         return store.catalog[aliases.get(name, name)]
     candidates = {r[0]: r for r in store.catalog.values()
                   if name in (r[0].split(".")[0], re.sub(r"\s+", "", r[1]).upper())}
+    for code, raw in store.snapshot.get("quoteNames", {}).items():
+        if code in store.catalog and any(name == re.sub(r"\s+", "", text).upper()
+                                         for text in (raw, raw[:2] + store.catalog[code][1])):
+            candidates[code] = store.catalog[code]
     for old, code in aliases.items():
         if old.split(".")[0] == name:
             candidates[code] = store.catalog[code]

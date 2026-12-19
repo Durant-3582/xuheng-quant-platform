@@ -11,20 +11,20 @@ import requests
 from .archive import ArchiveError, CODE
 
 
-def tushare(api, params, fields, token):
+def tushare(api, params, fields, token, *, timeout=(5,20)):
     if not token:
         raise ArchiveError("本期归档没有这项记录，服务器尚未配置用于补查的 Tushare 权限。")
     try:
         with requests.post("https://api.tushare.pro", json={"api_name": api, "token": token,
-                "params": params, "fields": ",".join(fields)}, timeout=(5,20), allow_redirects=False) as response:
+                "params": params, "fields": ",".join(fields)}, timeout=timeout, allow_redirects=False) as response:
             response.raise_for_status()
             obj = response.json()
     except (requests.RequestException, ValueError) as exc:
         raise ArchiveError("暂时无法连接 Tushare，请稍后重试。") from exc
-    if obj.get("code") != 0:
+    if not isinstance(obj, dict) or obj.get("code") != 0:
         raise ArchiveError("Tushare 未返回可用数据，请检查该接口的权限或调用频率。")
     data = obj.get("data") or {}
-    if set(data.get("fields", [])) != set(fields) or not isinstance(data.get("items"), list):
+    if not isinstance(data, dict) or set(data.get("fields", [])) != set(fields) or not isinstance(data.get("items"), list):
         raise ArchiveError("Tushare 返回的列与请求不一致。")
     try:
         return [dict(zip(data["fields"], row, strict=True)) for row in data["items"]]
@@ -89,6 +89,16 @@ def members(store, code, when, token, fetch):
     return {"day": latest or None, "items": sorted(by_code.values(), key=lambda row: row[2] or 0, reverse=True)}
 
 
+def member_labels(store, cached):
+    """An old component list can contain the same shortened quote name as the release."""
+    raw = store.snapshot.get("quoteNames", {})
+    if not raw:
+        return cached
+    rows = [[c, store.catalog[c][1] if c in raw and raw[c] == name and c in store.catalog else name, weight]
+            for c, name, weight in cached["items"]]
+    return {**cached, "items": rows}
+
+
 def extra(s, kind, code, when, token, *, fetch=tushare):
     if kind not in ("financial", "members"):
         raise ValueError("未知的查询类别。")
@@ -103,7 +113,7 @@ def extra(s, kind, code, when, token, *, fetch=tushare):
     key = f"{kind}/{code}/{when}"
     cached = s.json(key, optional=True)
     if cached is not None:
-        return reported(cached, when) if kind == "financial" else cached
+        return reported(cached, when) if kind == "financial" else member_labels(s, cached)
 
     # Supplementary records belong to the catalogue revision that supplied symbols and names.
     # The archive writer also calls this function with an in-memory catalogue and saves its own files.
@@ -112,12 +122,13 @@ def extra(s, kind, code, when, token, *, fetch=tushare):
     if hasattr(s, "root") and re.fullmatch("[0-9a-f]{64}", version):
         path = Path(s.root) / ".lookup-cache" / version / (key + ".json")
         try:
-            return json.loads(path.read_bytes())
+            cached = json.loads(path.read_bytes())
+            return member_labels(s, cached) if kind == "members" else cached
         except (OSError, ValueError):
             pass
     memory = getattr(s, "_lookup_results", {})
     if key in memory:
-        return memory[key]
+        return member_labels(s, memory[key]) if kind == "members" else memory[key]
     result = finance(code, when, token, fetch) if kind == "financial" else members(s, code, when, token, fetch)
     if path:
         tmp = None

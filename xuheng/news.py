@@ -88,6 +88,9 @@ def from_catalog(store):
         if row[2] == "stock":
             names[row[1].upper().replace(" ", "")].add(code)
             numbers[code.split(".")[0]].add(code)
+    for code, raw in store.snapshot.get("quoteNames", {}).items():
+        if code in store.catalog and store.catalog[code][2] == "stock":
+            names[raw.upper().replace(" ", "")].add(code)
     for old, current in store.snapshot.get("aliases", {}).items():
         if current in store.catalog and store.catalog[current][2] == "stock":
             numbers[old.split(".")[0]].add(current)

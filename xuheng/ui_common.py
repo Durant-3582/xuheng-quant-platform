@@ -53,7 +53,7 @@ def access():
 
 @st.cache_resource(max_entries=2, show_spinner=False)
 def open_database(directory, base, token, repo, tag, version):
-    return Archive(directory, base, token, repo, tag)
+    return Archive(directory, base, token, repo, tag).prepare_names(provider_token())
 
 
 @st.cache_resource(max_entries=2, show_spinner=False)
@@ -62,7 +62,7 @@ def open_full_release(directory,origin,index_hash,reader):
     result=PackedArchive(directory,origin,index_hash,reader)
     # The first confirmed release is visible immediately after its three home objects are ready.
     result.prefetch(['snapshot','coverage','series/000300.SH'])
-    return result
+    return result.prepare_names(provider_token())
 
 @st.cache_data(ttl=300,max_entries=4,show_spinner=False)
 def active_full_release(default,reader,directory):

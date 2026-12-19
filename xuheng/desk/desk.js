@@ -38,6 +38,11 @@ const name=c=>byCode.get(c)?.[1]||c;
 const benchOpts=()=>benchmarks.filter(c=>byCode.has(c)).map(c=>[c,name(c)]);
 const bench="000300.SH";
 const notice=e=>'<p class="empty error">'+esc(e?.message||e)+'</p>';
+const actionNames={XD:"除息",XR:"除权",DR:"除权除息"};
+function eventLabel(code){
+ const prefix=app.quoteNames?.[code]?.slice(0,2);
+ return actionNames[prefix]?prefix+" · "+actionNames[prefix]:"";
+}
 function retryIn(container,error,callback,id,caption="重新读取"){
  if(error instanceof DataDateError){caption="刷新行情";callback=()=>boot();}
  container.innerHTML=notice(error);
@@ -80,10 +85,13 @@ function wireInput(id,kind,done){
      if(item?.[2]===kind && old.toLowerCase().includes(q))found.set(code,[code,item[1],"原代码 "+old]);
    }
    for(const r of items){
-     if(r[2]!==kind||!(r[0]+" "+r[1]).toLowerCase().includes(q))continue;
-     if(!found.has(r[0]))found.set(r[0],[r[0],r[1],""]);
+     if(r[2]!==kind)continue;
+     const raw=app.quoteNames?.[r[0]];
+     if(!(r[0]+" "+r[1]).toLowerCase().includes(q) &&
+        !(raw && (raw+" "+raw.slice(0,2)+r[1]).toLowerCase().includes(q)))continue;
+     if(!found.has(r[0]))found.set(r[0],[r[0],r[1],eventLabel(r[0])]);
    }
-   const priority=r=>{const c=r[0].toLowerCase(),name=r[1].toLowerCase(),a=r[2].slice(4).toLowerCase();return c===q||c.split(".")[0]===q||name===q||a===q||a.split(".")[0]===q?0:c.startsWith(q)||name.startsWith(q)?1:2;};
+   const priority=r=>{const c=r[0].toLowerCase(),name=r[1].toLowerCase(),a=r[2].startsWith("原代码 ")?r[2].slice(4).toLowerCase():"",raw=app.quoteNames?.[r[0]]?.toLowerCase();return c===q||c.split(".")[0]===q||name===q||raw===q||a===q||a.split(".")[0]===q?0:c.startsWith(q)||name.startsWith(q)?1:2;};
    return [...found.values()].sort((a,b)=>priority(a)-priority(b)||a[0].localeCompare(b[0]));
  },done);
 }
@@ -167,7 +175,9 @@ async function security(ticket){
  const range=detailRanges[pageName];
  if(detailSymbol!==code){detailPage=0;detailSymbol=code;}
  let html=title(isIndex?"指数中心":"个股研究",isIndex?"查找指数，并在共同交易日比较走势。":"查询个股行情、诊断依据和财务披露。")+nameInput("quick",isIndex?"搜索指数名称或代码":"搜索股票名称或代码");
- const summary='<div class="summary"><span>'+esc(code)+'</span><span>'+esc(venues[row[3]]||row[3])+' · '+esc(row[4]||"未分类")+'</span><span>'+esc(row[5]==="D"?"已终止 / 退市":sourceScopes[row[8]])+'</span></div><div class="metrics">'+metric("最新收盘",fmt(row[9]),row[9]==null?"当日无报价":date(app.day))+metric("日涨跌",pct(row[10]))+(isIndex?metric("发布日期",date(row[6]))+metric("成交额",fmt(row[11]!=null?row[11]/100000:null),"亿元"):metric("滚动市盈率",fmt(row[12]),"倍")+metric("市净率",fmt(row[13]),"倍"))+'</div>';
+ const label=isIndex?"":eventLabel(code);
+ const event=label?'<span title="'+esc(app.quoteNames[code])+'">'+esc(label)+'</span>':"";
+ const summary='<div class="summary"><span>'+esc(code)+'</span>'+event+'<span>'+esc(venues[row[3]]||row[3])+' · '+esc(row[4]||"未分类")+'</span><span>'+esc(row[5]==="D"?"已终止 / 退市":sourceScopes[row[8]])+'</span></div><div class="metrics">'+metric("最新收盘",fmt(row[9]),row[9]==null?"当日无报价":date(app.day))+metric("日涨跌",pct(row[10]))+(isIndex?metric("发布日期",date(row[6]))+metric("成交额",fmt(row[11]!=null?row[11]/100000:null),"亿元"):metric("滚动市盈率",fmt(row[12]),"倍")+metric("市净率",fmt(row[13]),"倍"))+'</div>';
  const plot='<div class="controls">'+rangeControl("range","行情区间",[[20,"近 20 日"],[60,"近 60 日"],[252,"近 1 年"],...(!isIndex?[[756,"近 3 年"]]:[]),[0,"全部历史"]],range)+'</div>'+(isIndex?indexCompareControls():"")+'<div id="security-plot">'+line("sec-chart")+'</div><div id="sec-legend"></div>'+(isIndex?'<div id="index-statistics" aria-live="polite"></div>':"")+'<div id="metadata" class="note"></div>';
  if(isIndex)html+=box(row[1],summary+plot);
  else {

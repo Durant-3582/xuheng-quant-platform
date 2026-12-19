@@ -37,8 +37,9 @@ def coverage(store, query):
     if not 0 <= page <= 2000 or len(term) > 64 or kind not in ("", "stock", "index") or state not in ("", "ready", "empty", "denied"):
         raise ValueError("筛选条件无效。")
     term = term.strip().lower()
+    raw = store.snapshot.get('quoteNames', {})
     rows = [r for r in store.coverage if (not kind or kind == r[1]) and (not state or state == r[2])
-            and (not term or term in (r[0] + " " + store.catalog[r[0]][1]).lower())]
+            and (not term or term in (r[0] + " " + store.catalog[r[0]][1] + " " + raw.get(r[0], "")).lower())]
     keys = ("code", "kind", "status", "bars", "first_day", "last_day")
     return dict(day=store.day, total=len(rows), page=page, rows=[dict(zip(keys, r)) for r in rows[page*12:page*12+12]])
 
@@ -228,7 +229,8 @@ def dispatch(store, path, body, signing_key, token=""):
             breadth=edition(store,refresh=False).get('breadthLatest')
         except (ValueError,OSError):
             breadth=None
-        return dict(day=store.day, rows=store.snapshot["items"], aliases=store.snapshot.get("aliases",{}),breadth=breadth,
+        return dict(day=store.day, rows=store.snapshot["items"], aliases=store.snapshot.get("aliases",{}),
+                    quoteNames=store.snapshot.get("quoteNames", {}),breadth=breadth,
                     progress={k:m[k] for k in ("ready","bars")}, sample=bool(m.get("sample")))
     if loc.path=="/api/series":
         return quotes(store,q)

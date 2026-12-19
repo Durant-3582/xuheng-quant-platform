@@ -20,6 +20,11 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+if __package__:
+    from .security_names import FIELDS as NAME_FIELDS, resolve_events
+else:
+    from security_names import FIELDS as NAME_FIELDS, resolve_events
+
 BASE = Path(__file__).resolve().parents[1]
 STORE = BASE / ".private" / "history"
 START = "20000101"
@@ -43,20 +48,20 @@ class Denied(Exception):
     pass
 
 
-def api(name, params, fields):
+def api(name, params, fields, *, retries=6, timeout=(12,65)):
     global next_call
-    for tries in range(7):
+    for tries in range(retries + 1):
         with seats:
             delay = max(0, next_call - time.monotonic())
             next_call = time.monotonic() + delay + frequency
         time.sleep(delay)
         try:
             res = session().post("https://api.tushare.pro", json=dict(api_name=name, token=token, params=params, fields=fields),
-                                 timeout=(12, 65), allow_redirects=False)
+                                 timeout=timeout, allow_redirects=False)
             res.raise_for_status()
             body = res.json()
         except (requests.RequestException, ValueError) as exc:
-            if tries == 6:
+            if tries == retries:
                 status = getattr(getattr(exc, 'response', None), 'status_code', None)
                 raise RuntimeError(f'{name} upstream {type(exc).__name__} {status or ""}') from None
             time.sleep(2 ** tries)
@@ -64,7 +69,7 @@ def api(name, params, fields):
         if body.get("code") != 0:
             msg = str(body.get("msg", ""))
             if any(x in msg for x in ("每分钟", "频率", "频次", "too many", "每小时")):
-                if tries == 6:
+                if tries == retries:
                     raise RuntimeError(name + " frequency limit")
                 with seats:
                     next_call = max(next_call, time.monotonic() + 61)
@@ -233,7 +238,20 @@ def one_day(day, directory, rows=None, pb_store=None):
         symbol = entry[0]
         b = rows.get(symbol)
         items.append([*entry, b[4] if b else None, b[6] if b else None, b[8] if b else None, *basics.get(symbol,[None]*4)])
-    return {"day":day, "items":items, "aliases":directory["aliases"]}
+    snapshot = {"day":day, "items":items, "aliases":directory["aliases"]}
+    # A failure of this optional endpoint must not delay the price update.
+    unavailable = False
+    def history(code):
+        nonlocal unavailable
+        if unavailable:
+            return []
+        try:
+            return api('namechange', {'ts_code':code}, ','.join(NAME_FIELDS), retries=0, timeout=(3,8))
+        except (Denied, RuntimeError, ValueError, KeyError, TypeError, AttributeError):
+            unavailable = True
+            print('股票简称接口暂不可用，保留未核实的交易简称', code, flush=True)
+            return []
+    return resolve_events(snapshot, history)
 
 
 def historical(item, day, previous=None):

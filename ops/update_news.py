@@ -33,6 +33,8 @@ def update(destination, database=None, if_due=False):
             key = market_reader(os.environ["TUSHARE_TOKEN"])
             live = current_release(config, key, directory)
             store = PackedArchive(directory, config["origin"], live["index"], key)
+        if provider := os.environ.get('TUSHARE_TOKEN'):
+            store.prepare_names(provider)
         directory_map = from_catalog(store)
         try:
             edition = fetch(directory_map)

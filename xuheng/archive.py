@@ -138,6 +138,28 @@ class Archive:
     def catalog(self):
         return {row[0]: row for row in self.snapshot["items"]}
 
+    def prepare_names(self, provider):
+        """Read legacy ex-date snapshots once on opening a release, never per search."""
+        if not provider:
+            return self
+        from ingest.security_names import FIELDS, resolve_events
+        from .details import tushare
+        from time import monotonic
+
+        deadline = monotonic() + 6
+        def lookup(code):
+            nonlocal deadline
+            if monotonic() >= deadline:
+                return []
+            try:
+                return tushare("namechange", {"ts_code": code}, FIELDS, provider, timeout=(2,3))
+            except (ArchiveError, KeyError, TypeError, ValueError):
+                deadline = 0
+                return []
+
+        resolve_events(self.snapshot, lookup)
+        return self
+
     @cached_property
     def coverage(self):
         return self.json("coverage")
