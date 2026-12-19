@@ -346,6 +346,9 @@ def query_site(store,client,p):
         scope+=" · 基准 "+inputs.benchmark[1]+" "+inputs.benchmark[0]
     notes=list(dict.fromkeys(inputs.notes))
     fields = inputs.columns.get("stock_study",set())
+    if fields.intersection({"pe_percentile_pct","pb_percentile_pct"}):
+        notes.append("pe_percentile_pct 和 pb_percentile_pct 比较当前估值与此前60个月内的有效月末正值。"
+                     "不含当月，至少要有24个有效月末。")
     if any(f.startswith("sim_") for f in fields):
         notes.append("个股研究中 sim_ 开头的指标均为未来一年（252 个交易日）的模拟结果。"
                      "sim_win_pct 表示 2000 条路径中期末收益为正的比例，sim_median_pct 表示一年收益中位数。")

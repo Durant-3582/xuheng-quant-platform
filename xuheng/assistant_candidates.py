@@ -168,16 +168,36 @@ _SITE_SIM = re.compile(r"(?:站内|本站|网站|平台|个股研究)(?:的)?(?:
                        r"(?:胜率|盈利占比|盈利概率)(?=[仅约分别为是达：:、\s\d])")
 
 
-def _simulation_period(answer, evidence):
-    """Only relabel explicitly attributed figures that match a disclosed site simulation."""
-    if not _SITE_SIM.search(answer):
+_VALUATION = re.compile(r"(?P<key>PE|PB)\s*(?P<ratio>\d+(?:\.\d+)?)\s*倍?[，,]?\s*(?:位于|处于|为|在)"
+                        r"\s*自身\s*(?P<window>近[一二两三四1-4]年)\s*(?:的|第)?\s*(?P<rank>\d+(?:\.\d+)?)"
+                        r"\s*[%％]?\s*(?:分位|百分位)",re.I)
+
+
+def _study_windows(answer, evidence):
+    """Correct explicit horizon labels only when the corresponding study figures agree."""
+    if not (_SITE_SIM.search(answer) or _VALUATION.search(answer)):
         return answer, []
     rows = [r for item in evidence if item.get("source") == "序衡站内研究库"
             and "stock_study" in item.get("scope","")
             for r in item.get("rows",[]) if r.get("symbol") and r.get("day")
-            and isinstance(r.get("sim_win_pct"),(float,int))
             and (r["symbol"][:6] in answer or (r.get("name") and r["name"] in answer))]
     checks = []
+    def matches(row,field,num):
+        tol = .5*10**(-len(num.partition(".")[2])) + 1e-6
+        return isinstance(row.get(field),(float,int)) and abs(row[field]-float(num)) <= tol
+    def valuation(m):
+        if re.search(r"自行|另算|假设|预计|预测|未来|如果|券商|研报",answer[max(0,m.start()-50):m.start()]):
+            return m[0]
+        key = m["key"].lower()
+        field = key + "_percentile_pct"
+        found = [r for r in rows if matches(r,"pe_ttm" if key=="pe" else "pb",m["ratio"])
+                 and matches(r,field,m["rank"])]
+        if len(found) != 1:
+            return m[0]
+        row = found[0]
+        checks.append(dict(证券代码=row["symbol"],截止日=row["day"],
+                           核对项目=key.upper()+"历史分位（此前60个月有效月末）",依据值=row[field]))
+        return f"{m['key']} {m['ratio']} 倍，在自身此前60个月的有效月末估值中处于第{m['rank']}百分位"
     def relabel(m):
         if "252" in m[0]:
             return m[0]
@@ -187,8 +207,7 @@ def _simulation_period(answer, evidence):
             return m[0]
         matched = []
         for num in re.findall(r"\d+(?:\.\d+)?(?=\s*[%％])",tail[0]):
-            tol = .5*10**(-len(num.partition(".")[2])) + 1e-6
-            candidates = [r for r in rows if abs(r["sim_win_pct"]-float(num)) <= tol]
+            candidates = [r for r in rows if matches(r,"sim_win_pct",num)]
             if len(candidates) != 1:
                 return m[0]
             matched.append(candidates[0])
@@ -197,7 +216,7 @@ def _simulation_period(answer, evidence):
         for row in matched:
             checks.append(dict(证券代码=row["symbol"],截止日=row["day"],核对项目="一年模拟盈利占比（%）",依据值=row["sim_win_pct"]))
         return "站内一年模拟盈利占比"
-    return _SITE_SIM.sub(relabel,answer), checks
+    return _SITE_SIM.sub(relabel,_VALUATION.sub(valuation,answer)), checks
 
 
 def reconcile(answer, evidence):
@@ -205,7 +224,7 @@ def reconcile(answer, evidence):
     Correct an unambiguous window swap only. Never rewrite opinions or forecasts.
     """
     from collections import defaultdict
-    answer, checks = _simulation_period(answer, evidence)
+    answer, checks = _study_windows(answer, evidence)
     records = defaultdict(dict)
     aliases = {}
     for item in evidence:

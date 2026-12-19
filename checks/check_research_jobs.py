@@ -155,6 +155,20 @@ class Windows(unittest.TestCase):
             self.assertEqual(reconcile(keep,data),(keep,[]))
         self.assertEqual(reconcile(text,[]),(text,[]))
 
+    def test_valuation_horizon_requires_both_numbers(self):
+        data = [{"source":"序衡站内研究库","scope":"行情库 20261218 · stock_study",
+                 "rows":[{"symbol":"300473.SZ","name":"德尔股份","day":"20261218","pe_ttm":47.7896,
+                          "pe_percentile_pct":22.222222,"pb":4.377,"pb_percentile_pct":98.3333}]}]
+        text = "德尔股份\n估值：PE 47.8 倍，处于自身近一年 22% 分位，说明相对自身历史不算贵。"
+        answer, checks = reconcile(text,data)
+        self.assertIn("此前60个月的有效月末估值中处于第22百分位",answer)
+        self.assertEqual(len(checks),1)
+        self.assertTrue(answer.endswith("说明相对自身历史不算贵。"))
+        for keep in (answer,"自行计算的"+text,text.replace("47.8","47.3"),text.replace("22%","25%"),
+                     text.replace("德尔股份","其他公司"),"德尔股份 PB 4.38 处于自身 98% 分位，近一年最大回撤 -47%。"):
+            self.assertEqual(reconcile(keep,data),(keep,[]))
+        self.assertIn("第98百分位",reconcile("德尔股份 PB 4.38 倍，处于自身近一年 98% 分位",data)[0])
+
     def test_growth_chain_and_suspensions(self):
         bars=[[f"202601{i:02}",0,0,0,101,100,0,1,0] for i in range(1,22)]
         self.assertAlmostEqual(growth20(bars,"20260121"),(1.01**20-1)*100,places=5)
@@ -263,9 +277,10 @@ class Market(unittest.TestCase):
 
     def test_sql_projection_parity_and_filtering(self):
         sim=query_site(self.store,None,dict(tables=["stock_study"],symbols=["贵州茅台"],
-                 sql="SELECT sim_win_pct,return_20d_pct FROM stock_study"))
+                 sql="SELECT sim_win_pct,return_20d_pct,pe_percentile_pct FROM stock_study"))
         self.assertIn("252 个交易日",sim["note"])
         self.assertIn("近20日实际涨幅",sim["note"])
+        self.assertIn("此前60个月",sim["note"])
         def run(sql):
             return query_site(self.store,None,dict(tables=["stock_study"],symbols=["贵州茅台"],sql=sql))["rows"][0]
         full=run("SELECT * FROM stock_study")
