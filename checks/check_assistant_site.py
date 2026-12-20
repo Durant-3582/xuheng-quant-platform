@@ -58,6 +58,24 @@ class SiteTests(unittest.TestCase):
     def setUp(self):
         self.store=Sample()
 
+    def test_page_values_survive_aliases_and_union(self):
+        self.store.daily={"dates":[r[0] for r in self.store.bars["000300.SH"]]}
+        result=query(self.store,["stock_technicals","stock_beta"],
+                     "SELECT 'tech' src, day d, close v1, rsi12 v2 FROM stock_technicals "
+                     "UNION ALL SELECT 'beta',day,beta,correlation FROM stock_beta",symbols=["贵州茅台"])
+        tech,beta=result["rows"]
+        self.assertEqual(list(beta),["src","d","v1","v2"])
+        t,b=result["page_values"]
+        self.assertEqual((t["day"],t["close"],t["rsi12"]),(tech["d"],tech["v1"],tech["v2"]))
+        self.assertEqual((b["day"],b["beta"],b["symbol"],b["benchmark"]),
+                         (beta["d"],beta["v1"],"600519.SH","000300.SH"))
+        self.assertNotIn("correlation",b)
+        for sql in ("SELECT beta FROM stock_beta WHERE 0",
+                    "SELECT beta*10 AS rescaled FROM stock_beta",
+                    "SELECT correlation AS beta FROM stock_beta"):
+            reply=query(self.store,["stock_beta"],sql,symbols=["贵州茅台"])
+            self.assertFalse(reply.get("page_values"))
+
     def test_beta_with_suspension_and_ex_dividend(self):
         row=query(self.store,["stock_beta"],"SELECT * FROM stock_beta",symbols=["贵州茅台"])["rows"][0]
         start,end,beta,r=oracle(self.store,"600519.SH","000300.SH")

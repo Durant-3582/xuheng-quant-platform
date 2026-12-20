@@ -53,6 +53,16 @@ for(const day of ["20261218","2026-12-18","2026/12/18","2026年12月18日"]){
 }
 assert.ok(display("交易日 | 代码\n---|---\n20260230 | 20261218").includes("<td>20260230</td><td>20261218</td>"));
 assert.ok(display("交易日 | 收盘价\n---|---\n20261217 | 11.7",[joined]).includes("<td>11.7</td>"));
+const union={source:"序衡站内研究库",endpoint:"只读联查",scope:"stock_technicals, stock_beta",
+  rows:[{src:"tech",d:sample.day,v1:11.7,v2:sample.rsi12},{src:"beta",d:sample.day,v1:sample.beta,v2:-0.2653668694042641}],
+  page_values:[{symbol:sample.symbol,day:sample.day,close:11.7,rsi12:sample.rsi12},
+    {symbol:sample.symbol,day:sample.day,benchmark:sample.benchmark,beta:sample.beta}]};
+for (const number of ["-0.24","-0.2353","-0.235"]) {
+  const html=turnView({question:"保留页面精度",evidence:[union],
+    answer:"交易日 | 收盘价 | 12 日 RSI | 120 日滚动 Beta\n---|---|---|---\n20261218 | 11.7 | 31.929 | "+number});
+  assert.ok(html.includes("<td><time>2026-12-18</time></td><td>11.70</td><td>31.93</td><td>-0.235</td>"));
+  assert.ok(html.includes("<td>-0.235312459</td>") && html.includes("<td>-0.2653668694042641</td>"));
+}
 assert.ok(display("Beta 为 -0.24，收盘价 11.7 元，RSI12 为 31.929。").includes("Beta 为 -0.235，收盘价 11.70 元，RSI12 为 31.93。"));
 assert.ok(display("股票 | Beta\n---|---\n000001.SZ | -0.24\n600000.SH | -0.24",
   [sample,{...sample,symbol:"600000.SH",beta:-0.2443}]).includes("<td>-0.235</td></tr><tr><td>600000.SH</td><td>-0.244</td>"));

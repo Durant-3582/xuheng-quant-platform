@@ -152,7 +152,10 @@ function figureFormat(evidence,question) {
   if (!/保留\s*[零一二两三四五六七八九十\d]+\s*位|原始精度|不[要做]*四舍五入/.test(question)) {
     for (const item of evidence) {
       if (item.source!=="序衡站内研究库" && item.endpoint!=="query_site") continue;
-      for (const row of item.rows) {
+      // SQL aliases may have no semantic name at all, e.g. a UNION with v1/v2.
+      // Prefer the original typed observations retained by query_site. Legacy
+      // turns and historical series can still have named evidence columns.
+      for (const row of item.page_values ?? item.rows) {
         for (const [key,value] of Object.entries(row)) {
           if (!Number.isFinite(value)) continue;
           // A join may select study_close and tech_close side by side. Keep the

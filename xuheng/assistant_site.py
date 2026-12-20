@@ -307,6 +307,24 @@ def select_rows(db,tables,sql,*,plan=None):
         raise ValueError("站内只读查询未完成："+str(exc)[:220]+"。可先查看数据目录，再调整 SQL。") from None
 
 
+_DESK_FIELDS = {"stock_beta": ("beta",), "stock_study": ("close",),
+                "stock_technicals": ("close","rsi12")}
+
+
+def _page_values(sources,rows):
+    """Retain observed values under their page names even across SQL aliases/UNIONs."""
+    returned = {v for row in rows for v in row.values() if type(v) in (int,float)}
+    result = []
+    for fields,observation in sources:
+        # Never infer a Beta from another nearby number (such as correlation),
+        # a rounded SQL expression, or a stock filtered out of the result.
+        values = {k: observation[k] for k in fields if observation[k] in returned}
+        if values:
+            result.append({**{k: observation[k] for k in ("symbol","name","day","benchmark")
+                              if k in observation}, **values})
+    return result
+
+
 def query_site(store,client,p):
     names=p["tables"]
     if not names or any(not isinstance(k,str) or k not in TABLES for k in names):
@@ -315,6 +333,7 @@ def query_site(store,client,p):
     if not p["sql"].lstrip().lower().startswith(("select","with")):
         raise ValueError("站内数据查询使用 SELECT 或 WITH。")
     inputs=Sources(store,client,p)
+    display_sources=[]
     with closing(sqlite3.connect(":memory:")) as db:
         db.execute("PRAGMA temp_store=FILE")
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 128000)
@@ -336,7 +355,14 @@ def query_site(store,client,p):
                 continue
             columns=TABLES[key][1].split()
             marks=",".join("?" for _ in columns)
-            db.executemany(f'INSERT INTO "{key}" VALUES ({marks})',inputs.rows(key))
+            records=inputs.rows(key)
+            # Only current, single-row-per-symbol views are retained. Histories
+            # and whole-market relations continue to stream directly to SQLite.
+            fields=set(_DESK_FIELDS.get(key,())) & inputs.columns[key]
+            if fields:
+                records=list(records)
+                display_sources.extend((fields,dict(zip(columns,record))) for record in records)
+            db.executemany(f'INSERT INTO "{key}" VALUES ({marks})',records)
         rows,more=select_rows(db,names,p["sql"])
     scope="行情库 "+store.day+" · "+", ".join(names)
     if "as_of" in p: scope+=" · 截至 "+inputs.cutoff
@@ -359,4 +385,7 @@ def query_site(store,client,p):
         notes.append("factor_values.volatility 由最近20个有效交易日收益计算并年化。")
     if more: notes.append("结果还有后续行。需要全体统计时请在 SQL 内聚合，查看明细可用 ORDER BY 与 LIMIT/OFFSET。")
     notes.append("查询语句："+p["sql"])
-    return evidence("序衡站内研究库","只读联查",scope,rows," · ".join(notes))
+    result=evidence("序衡站内研究库","只读联查",scope,rows," · ".join(notes))
+    if display_sources:
+        result["page_values"]=_page_values(display_sources,rows)
+    return result
