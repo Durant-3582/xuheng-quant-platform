@@ -1,4 +1,4 @@
-import {api,box,date,esc,note,table,title} from "./lab.js";
+import {api,box,date,esc,fmt,note,table,title} from "./lab.js";
 
 const call = body => api("/api/assistant", ["poll","start"].includes(body.action)?8000:18000,
   {body:JSON.stringify(body)});
@@ -144,8 +144,101 @@ export function visibleAnswer(value) {
     ? "这条回答出现了查询格式错误，未形成完整结论。原有数据依据仍可查看，请重新发送问题。" : value;
 }
 
+// Keep the query evidence unrounded. Recover digits only from a matching observation
+// in this turn. Numbers in forecasts, percentages and ambiguous rows are left alone.
+function figureFormat(evidence,question) {
+  const fields = {beta:3,rsi:2,close:2};
+  const readings = [];
+  if (!/保留\s*[零一二两三四五六七八九十\d]+\s*位|原始精度|不[要做]*四舍五入/.test(question)) {
+    for (const item of evidence) {
+      if (item.source!=="序衡站内研究库" && item.endpoint!=="query_site") continue;
+      for (const row of item.rows) {
+        for (const [key,value] of Object.entries(row)) {
+          if (!Number.isFinite(value)) continue;
+          const label=key.toLowerCase().replace(/[_\s]/g,"");
+          const field=/^(?:120[日d]?)?(?:滚动)?(?:beta|β|贝塔)(?:120[日d]?)?$/.test(label)?"beta":
+            /^(?:12日?)?rsi(?:12日?)?$/.test(label)?"rsi":/^(?:close|收盘价?)$/.test(label)?"close":null;
+          if (field) readings.push({field,value,symbol:String(row.symbol??""),name:row.name,
+            day:(field==="beta" && row.beta_day) || row.day,benchmark:row.benchmark});
+        }
+      }
+    }
+  }
+  return (label,token,context)=>{
+    if (!readings.length || /预测|情景|假设|目标|预期|变化|变动|增长|涨跌|收益|差值|分位|排名|[%％]/.test(label)) return token;
+    const field=/(?:beta|β|贝塔)/i.test(label)?"beta":/rsi/i.test(label)?"rsi":/收盘|close/i.test(label)?"close":null;
+    if (!field) return token;
+    const value=Number(token.replace("−","-").replaceAll(",",""));
+    const places=(token.split(".")[1]||"").length;
+    if (!Number.isFinite(value) || places>12 || (!places && field!=="close")) return token;
+    const day=context.match(/\b(20\d\d)[-/.年]?(\d{2})[-/.月]?(\d{2})\b/);
+    let candidates=readings.filter(r=>r.field===field);
+    const codes=context.match(/\b\d{6}\.(?:SZ|SH|BJ)\b/gi) || [];
+    const named=candidates.filter(r=>(r.symbol && context.includes(r.symbol.slice(0,6))) || (r.name && context.includes(r.name)));
+    if (named.length) candidates=named;
+    else if (codes.some(c=>!candidates.some(r=>r.benchmark===c))) return token;
+    if (day) candidates=candidates.filter(r=>!r.day || String(r.day).replace(/\D/g,"")===day.slice(1).join(""));
+    const matches=new Set(candidates.filter(r=>Number(r.value.toFixed(places))===value)
+      .map(r=>fmt(r.value,fields[field])));
+    if (matches.size!==1) return token;
+    const [display]=matches;
+    return (token.startsWith("+") && value>0?"+":"")+display;
+  };
+}
+
+function renderResearchAnswer({answer,evidence,question}) {
+  const lines = visibleAnswer(answer).replace(/\r\n?/g,"\n").split("\n");
+  const format=figureFormat(evidence,question);
+  const inline = s => esc(s).replace(/\*\*([^*\n]+)\*\*/g,"<strong>$1</strong>").replace(/\x60([^\x60\n]+)\x60/g,"<code>$1</code>");
+  const prose = s => inline(/假设|如果|预测|预期|目标|举例|估计值/.test(s)?s:
+    s.replace(/((?:\bbeta|β|贝塔|rsi(?:12|[（(]12[）)])?|收盘价?)[\s*：:=]*(?:为|是|约为|约)?[\s*]*)([+−-]?\d+\.\d+)(?![\d.％%]|\s*[%％])/gi,
+      (_,label,value)=>label+format(label,value,s)));
+  const cells = line => {
+    const s=line.trim().replace(/^\|/,""), values=[];
+    let cell="";
+    for (let k=0;k<s.length;k++) {
+      if(s[k]==="\\" && s[k+1]==="|") {cell+="|";k++;}
+      else if(s[k]==="|") {values.push(cell.trim());cell="";}
+      else cell+=s[k];
+    }
+    if (cell || !s.endsWith("|")) values.push(cell.trim());
+    return values;
+  };
+  const html=[];
+  for (let i=0;i<lines.length;) {
+    const text=lines[i].trim();
+    if (!text) {i++;continue;}
+    const cols=cells(text), divider=cells(lines[i+1]||"");
+    if (cols.length>1 && cols.length===divider.length && divider.every(x=>/^:?-+:?$/.test(x))) {
+      let j=i+2, rows=[];
+      while(j<lines.length && lines[j].includes("|")) {
+        const r=cells(lines[j]);
+        if (r.length!==cols.length) break;
+        rows.push(r.map((cell,k)=>{
+          const label=k>0 && /^(?:指标|项目|字段|名称)$/.test(cols[0])?r[0]+" "+cols[k]:cols[k];
+          return inline(cell.replace(/^([\s*\x60]*)([+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)([\s*\x60]*(?:元|点)?[\s*\x60]*)$/,
+            (_,before,value,after)=>before+format(label,value,lines[j])+after));
+        }));j++;
+      }
+      if(rows.length){
+        html.push(table(cols.map(h=>h.replace(/\*\*([^*]+)\*\*/g,"$1")),rows));i=j;continue;
+      }
+    }
+    if (/^#{1,6}\s/.test(text)) html.push("<h3>"+inline(text.replace(/^#{1,6}\s+/,""))+"</h3>");
+    else if (/^[-*+]\s+/.test(text)) {
+      const items=[];
+      while(i<lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+        items.push("<li>"+prose(lines[i].trim().replace(/^[-*+]\s+/,""))+"</li>");i++;
+      }
+      html.push("<ul>"+items.join("")+"</ul>");continue;
+    } else html.push("<p>"+prose(text)+"</p>");
+    i++;
+  }
+  return html.join("");
+}
+
 export function turnView(turn) {
-  return '<article class="answer-turn"><h2>'+esc(turn.question)+'</h2><p class="answer-text">'+esc(visibleAnswer(turn.answer))+'</p>'+
+  return '<article class="answer-turn"><h2>'+esc(turn.question)+'</h2><div class="answer-text">'+renderResearchAnswer(turn)+'</div>'+
     (turn.evidence.length ? '<details><summary>查看数据依据（'+turn.evidence.length+'）</summary>'+
       turn.evidence.map(sourceView).join("")+'</details>' : note("本轮未查询数据"))+'</article>';
 }

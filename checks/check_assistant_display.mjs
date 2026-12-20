@@ -30,4 +30,38 @@ assert.ok(view.includes("新增字段") && view.includes('&quot;值&quot;:2'));
 assert.ok(view.includes("查看原文") && !view.includes("[object Object]"));
 assert.ok(!view.includes("<script>") && !view.includes("<img"));
 assert.ok(sourceView({source:"查询状态",endpoint:"query_site",scope:"无结果",rows:[],note:"未查到"}).includes("未查到"));
+const sample={symbol:"000001.SZ",day:"20261218",benchmark:"000300.SH",beta:-0.235312459,rsi12:31.928999,close:11.7};
+function display(answer,rows=[sample],question="保留页面精度",source="序衡站内研究库"){
+  const evidence=[{source,endpoint:"只读联查",scope:"已查询",rows}];
+  const html=turnView({answer,question,evidence});
+  assert.ok(html.includes("查看数据依据"));
+  return html.split("<details>")[0];
+}
+for (const number of ["-0.24","−0.24","-0.2353","-0.235312459"]){
+  const text="| **交易日** | 收盘价（元） | 12 日 RSI | 相对沪深 300 的 120 日滚动 Beta |\r\n|---|--:|:--:|--:|\r\n| 2026-12-18 | 11.7 | 31.929 | **"+number+"** |";
+  const result=display(text,[{...sample,beta:null},sample]);
+  assert.ok(result.includes('<th scope="col">交易日</th>'));
+  assert.ok(result.includes("<td>11.70</td><td>31.93</td><td><strong>-0.235</strong></td>"));
+  assert.ok(!result.includes("|"));
+}
+assert.ok(display("指标 | 数值\n:-|--:\nβ | -0.24").includes("<td>-0.235</td>"));
+assert.ok(display("Beta 为 -0.24，收盘价 11.7 元，RSI12 为 31.929。").includes("Beta 为 -0.235，收盘价 11.70 元，RSI12 为 31.93。"));
+assert.ok(display("股票 | Beta\n---|---\n000001.SZ | -0.24\n600000.SH | -0.24",
+  [sample,{...sample,symbol:"600000.SH",beta:-0.2443}]).includes("<td>-0.235</td></tr><tr><td>600000.SH</td><td>-0.244</td>"));
+for (const [s,rows,q,src] of [
+  ["Beta 为 -0.24",[sample,{...sample,beta:-0.242}]],["Beta 为 -0.24",[]],
+  ["Beta 为 -0.24",[sample],"保留两位小数"],["Beta 为 -0.24",[sample],"", "外部资料"],
+  ["如果 Beta 为 -0.24"],["收盘价 11.7%"],["Beta 为 -0.25"],["2026-12-17 Beta 为 -0.24"],
+  ["600000.SH Beta 为 -0.24"],["Beta 为 -0.24%"]]) assert.ok(display(s,rows,q,src).includes(s),s);
+const escaped=display("| 标题 | A\\|B |\n|---|---|\n| <img src=x> | **<script>bad</script>** |");
+assert.ok(escaped.includes("A|B") && escaped.includes("&lt;img") && !escaped.includes("<script>") && !escaped.includes("<img"));
+assert.ok(!display("注释 | 选项\nA | B").includes("<table>"));
+assert.equal(sample.beta,-0.235312459);
+const studies=(await readFile(new URL("../xuheng/desk/studies.js",import.meta.url),"utf8"))
+  .replace(/^import .*;\n/gm,"");
+const {formatIC}=await import(dataUrl('import {fmt} from '+JSON.stringify(dataUrl(lab))+';\nconst defaults={};\n'+studies));
+for(const [v,want] of [[0,"0.000"],[-0,"0.000"],[null,"—"],[NaN,"—"],[0.000481077,"0.000481"],
+  [-0.000481077,"-0.000481"],[0.013498,"0.013"],[-1e-8,"-1.00e-8"],[0.001,"0.001"]])
+  assert.equal(formatIC(v),want);
+console.log("PASS: answer tables, precision from matching observations only and small signed Rank IC.");
 console.log("PASS: external source links, mixed evidence columns, nested values, empty results and HTML escaping.");

@@ -178,6 +178,14 @@ const dateInput=(id,label,value,min,max)=>field(id,label,date(value),'type="date
 function testWeights(){
   return test.rule==="multi"?multi.weights:Object.fromEntries(Object.keys(factors).map(k=>[k,k===test.rule?100:0]));
 }
+// Keep the sign of small correlations visible at every level of the report.
+export function formatIC(value) {
+  if (!Number.isFinite(value)) return "—";
+  if (value===0) return "0.000";
+  if (Math.abs(value)<0.0000005) return value.toExponential(2);
+  return fmt(value, Math.abs(value)<0.001?6:3);
+}
+
 export function testPage(env) {
   const head=strategyHeader("factors/test")+factorTabs("factors/test");
   return setup(env,head,async(root,meta)=>{
@@ -205,19 +213,19 @@ export function testPage(env) {
         if(ticket!==seq||!env.current())return;
         testResults={id,res};const s=res.summary;
         if(!s.months){out.innerHTML=empty("此区间没有完整且可分为五组的持有月。可扩大日期区间或更换股票池。");return;}
-        out.innerHTML='<div class="metrics">'+metric("平均 Rank IC",fmt(s.meanIC,3))+metric("IC 为正的月份",pct(s.positive))+
+        out.innerHTML='<div class="metrics">'+metric("平均 Rank IC",formatIC(s.meanIC))+metric("IC 为正的月份",pct(s.positive))+
           metric("有效 IC 月数",fmt(s.nIC,0))+metric("配对股票月数",fmt(s.pairs,0))+'</div>'+
           box("五组持有期收益",table(["组别","等权组合收益","组内股票收益中位数"],s.groups.map((v,i)=>[i===0?"第 1 组 · 得分最高":i===4?"第 5 组 · 得分最低":"第 "+(i+1)+" 组",signed(v),signed(s.medians[i])]))+
           note("月末按得分分为人数相近的五组，次月首个交易日开盘建仓。无法买入的份额留现金，期末缺报价沿用最后估值。两列收益分别逐月计算，再取各月算术平均，均未扣费。早期缺少官方涨跌停价时，用开盘价和前收盘价估算成交限制。"))+
-          box("逐年检验",table(["年份","分组月数","有效 IC 月数","平均 Rank IC","IC 为正占比"],res.annual.map(([y,a])=>[y,a.months,a.nIC,fmt(a.meanIC,3),pct(a.positive)]))+
+          box("逐年检验",table(["年份","分组月数","有效 IC 月数","平均 Rank IC","IC 为正占比"],res.annual.map(([y,a])=>[y,a.months,a.nIC,formatIC(a.meanIC),pct(a.positive)]))+
           note("Rank IC 为因子得分与下月开盘至月末收盘收益的秩相关系数。只用有首日开盘和月末收盘的配对股票；两组排名任一没有差异时，该月不计 IC。每个月权重相同。"))+
           box("信号能持续多久",'<details><summary>比较第 1、2、3、6 个月的 Rank IC</summary>'+
             note("固定最初的因子得分，分别与随后第 1、2、3、6 个月的单月收益做秩相关。每月收益从该月首日开盘计至月末收盘，只使用所选区间内已经结束的月份。")+
-            table(["信号后第几个月","有效月数","平均 Rank IC","配对股票月数"],res.persistence.map(([h,n,v,p])=>[h,n,fmt(v,3),fmt(p,0)]))+'</details>')+
+            table(["信号后第几个月","有效月数","平均 Rank IC","配对股票月数"],res.persistence.map(([h,n,v,p])=>[h,n,formatIC(v),fmt(p,0)]))+'</details>')+
           box("因子之间的相关性",'<details><summary>查看六个因子的两两秩相关</summary>'+
             note("用六项均有有效值的同一批股票，先统一选股方向，再计算每月横截面秩相关，最后逐月等权平均。接近 +1 表示两项倾向选到相同的股票。共同样本共 "+fmt(res.commonPairs,0)+" 个股票月。")+
-            table(["因子一","因子二","平均秩相关","有效月数"],res.overlap.map(([a,b,v,n])=>[factors[a],factors[b],fmt(v,3),n]))+'</details>')+
-          box("逐月明细",'<details><summary>查看 '+s.months+' 个持有月</summary>'+table(["信号日","建仓日","期末","可评分","收益可配对","Rank IC"],[...res.months].reverse().map(m=>[date(m.signal),date(m.entry),date(m.end),m.n,m.paired,fmt(m.ic,3)]))+'</details>');
+            table(["因子一","因子二","平均秩相关","有效月数"],res.overlap.map(([a,b,v,n])=>[factors[a],factors[b],formatIC(v),n]))+'</details>')+
+          box("逐月明细",'<details><summary>查看 '+s.months+' 个持有月</summary>'+table(["信号日","建仓日","期末","可评分","收益可配对","Rank IC"],[...res.months].reverse().map(m=>[date(m.signal),date(m.entry),date(m.end),m.n,m.paired,formatIC(m.ic)]))+'</details>');
       } catch(e){if(ticket===seq&&env.current())bindRetry(out,e,run);}
     }
     form.oninput=()=>{seq++;inputs();out.innerHTML=note("条件已更改，点击「运行因子检验」更新结果。");};
