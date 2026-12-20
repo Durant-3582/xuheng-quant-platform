@@ -118,7 +118,9 @@ html{overflow-y:auto}
 .answer-turn{padding:18px 20px;background:white;border:1px solid var(--line);border-radius:9px;margin-bottom:14px;overflow-wrap:anywhere}
 .answer-turn h2{font-size:16px;margin-bottom:9px}.answer-text{white-space:normal;line-height:1.75;min-width:0}
 .answer-text p,.answer-text ul{margin:6px 0}.answer-text li{margin:3px 0}.answer-text h3{font-size:15px;margin:14px 0 6px}.answer-text ul{padding-left:1.45em}
-.answer-text .tbl{margin:10px 0}.answer-text .tbl table{font-size:13px;font-variant-numeric:tabular-nums}.answer-text .tbl th:first-child,.answer-text .tbl td:first-child{text-align:left}.answer-text .tbl td{vertical-align:top;max-width:36em;white-space:normal;min-width:5em;overflow-wrap:break-word}.answer-text .tbl th{white-space:nowrap}
+.answer-text .tbl{margin:10px 0}.answer-text .tbl table{font-size:13px;font-variant-numeric:tabular-nums}.answer-text .tbl th:first-child,.answer-text .tbl td:first-child{text-align:left}.answer-text .tbl td{vertical-align:top;max-width:36em;white-space:normal;min-width:5em;overflow-wrap:break-word}.answer-text .tbl time{white-space:nowrap}
+.answer-text .tbl th{white-space:normal;text-wrap:balance;overflow-wrap:normal;vertical-align:bottom}
+@media(max-width:620px){.answer-text .tbl th,.answer-text .tbl td{padding:7px 5px;min-width:4.2em}}
 .answer-turn summary{cursor:pointer;color:var(--green);margin-top:12px;font-size:13px}
 .answer-source{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);min-width:0}
 .answer-source h3,.answer-source p{margin:3px 0}.answer-source>p{font-size:12px;color:var(--muted)}

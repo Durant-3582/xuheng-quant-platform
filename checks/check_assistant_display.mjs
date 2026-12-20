@@ -45,6 +45,14 @@ for (const number of ["-0.24","−0.24","-0.2353","-0.235312459"]){
   assert.ok(!result.includes("|"));
 }
 assert.ok(display("指标 | 数值\n:-|--:\nβ | -0.24").includes("<td>-0.235</td>"));
+const joined={...sample,day:undefined,close:undefined,study_day:sample.day,study_close:11.7,
+  tech_day:sample.day,tech_close:11.7,beta_day:sample.day};
+for(const day of ["20261218","2026-12-18","2026/12/18","2026年12月18日"]){
+  const result=display("交易日 | 收盘价 | 12 日 RSI | 120 日滚动 Beta\n---|---|---|---\n"+day+" | 11.7 | 31.93 | -0.24",[joined]);
+  assert.ok(result.includes("<td><time>2026-12-18</time></td><td>11.70</td><td>31.93</td><td>-0.235</td>"));
+}
+assert.ok(display("交易日 | 代码\n---|---\n20260230 | 20261218").includes("<td>20260230</td><td>20261218</td>"));
+assert.ok(display("交易日 | 收盘价\n---|---\n20261217 | 11.7",[joined]).includes("<td>11.7</td>"));
 assert.ok(display("Beta 为 -0.24，收盘价 11.7 元，RSI12 为 31.929。").includes("Beta 为 -0.235，收盘价 11.70 元，RSI12 为 31.93。"));
 assert.ok(display("股票 | Beta\n---|---\n000001.SZ | -0.24\n600000.SH | -0.24",
   [sample,{...sample,symbol:"600000.SH",beta:-0.2443}]).includes("<td>-0.235</td></tr><tr><td>600000.SH</td><td>-0.244</td>"));

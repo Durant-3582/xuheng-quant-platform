@@ -155,11 +155,16 @@ function figureFormat(evidence,question) {
       for (const row of item.rows) {
         for (const [key,value] of Object.entries(row)) {
           if (!Number.isFinite(value)) continue;
-          const label=key.toLowerCase().replace(/[_\s]/g,"");
+          // A join may select study_close and tech_close side by side. Keep the
+          // observation date from the same source instead of using the query date.
+          const canonical=key.toLowerCase();
+          const prefix=canonical.match(/^(?:stock_study|stock_technicals|stock_beta|technical|technicals|tech|study|bars?|quote|stock|market|daily|s|t|b|m)_/)?.[0]||"";
+          const label=canonical.slice(prefix.length).replace(/[_\s]/g,"");
           const field=/^(?:120[日d]?)?(?:滚动)?(?:beta|β|贝塔)(?:120[日d]?)?$/.test(label)?"beta":
-            /^(?:12日?)?rsi(?:12日?)?$/.test(label)?"rsi":/^(?:close|收盘价?)$/.test(label)?"close":null;
-          if (field) readings.push({field,value,symbol:String(row.symbol??""),name:row.name,
-            day:(field==="beta" && row.beta_day) || row.day,benchmark:row.benchmark});
+            /^(?:12日?)?rsi(?:12日?)?$/.test(label)?"rsi":/^(?:[st]?close|收盘价?)$/.test(label)?"close":null;
+          if (field) readings.push({field,value,symbol:String(row.symbol??row.ts_code??""),name:row.name,
+            day:(prefix && row[prefix+"day"]) || (field==="beta" && (row.beta_day || row.bday)) ||
+              (field==="rsi" && row.tech_day) || row.day || row.trade_date,benchmark:row.benchmark});
         }
       }
     }
@@ -184,6 +189,17 @@ function figureFormat(evidence,question) {
     const [display]=matches;
     return (token.startsWith("+") && value>0?"+":"")+display;
   };
+}
+
+function tradingDate(label,cell) {
+  if (!/交易日|日期|行情日|收盘日|观测日|截止日|^(?:trade_?)?(?:date|day)$/i.test(label)) return "";
+  const value=cell.replace(/[*\x60]/g,"").trim();
+  const m=value.match(/^((?:19|20)\d\d)(\d{2})(\d{2})$/) ||
+    value.match(/^((?:19|20)\d\d)[-/.年](\d\d?)[-/.月](\d\d?)日?$/);
+  if (!m) return "";
+  const iso=m[1]+"-"+m[2].padStart(2,"0")+"-"+m[3].padStart(2,"0");
+  const d=new Date(iso+"T00:00:00Z");
+  return Number.isFinite(+d) && d.toISOString().startsWith(iso) ? '<time>'+iso+'</time>' : "";
 }
 
 function renderResearchAnswer({answer,evidence,question}) {
@@ -216,7 +232,7 @@ function renderResearchAnswer({answer,evidence,question}) {
         if (r.length!==cols.length) break;
         rows.push(r.map((cell,k)=>{
           const label=k>0 && /^(?:指标|项目|字段|名称)$/.test(cols[0])?r[0]+" "+cols[k]:cols[k];
-          return inline(cell.replace(/^([\s*\x60]*)([+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)([\s*\x60]*(?:元|点)?[\s*\x60]*)$/,
+          return tradingDate(label,cell) || inline(cell.replace(/^([\s*\x60]*)([+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)([\s*\x60]*(?:元|点)?[\s*\x60]*)$/,
             (_,before,value,after)=>before+format(label,value,lines[j])+after));
         }));j++;
       }
