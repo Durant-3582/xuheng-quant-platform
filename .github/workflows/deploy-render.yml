@@ -1,0 +1,50 @@
+name: 发布序衡到 Render
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Each hook deploys the current tip of main, even on a rerun of an older job.
+# No checkout, repository token permissions, or persistent health polling.
+permissions: {}
+
+concurrency:
+  group: xuheng-render-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && !github.event.repository.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - region: Singapore
+            hook: RENDER_DEPLOY_SG
+          - region: Oregon
+            hook: RENDER_DEPLOY_OREGON
+    name: Deploy to ${{ matrix.region }}
+    steps:
+      - name: Request deployment of main
+        shell: bash
+        env:
+          DEPLOY_HOOK: ${{ secrets[matrix.hook] }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DEPLOY_HOOK" =~ ^https://api\.render\.com/deploy/srv-[a-zA-Z0-9-]+\?key=[a-zA-Z0-9_-]+$ ]]; then
+            echo "::error::Missing or invalid Render deploy hook for this region."
+            exit 1
+          fi
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --connect-timeout 10 --max-time 30 --retry 2 --retry-delay 5 \
+            --request POST "$DEPLOY_HOOK") || {
+            echo "::error::Could not reach Render. Check Events before retrying."
+            exit 1
+          }
+          case "$status" in
+            200|202) echo "Render accepted the deployment (HTTP $status). Check Events for the live commit." ;;
+            *) echo "::error::Render rejected the deployment (HTTP $status)." ; exit 1 ;;
+          esac
